@@ -41,11 +41,13 @@ coordinator 抛高风险/多权衡工件预审（`coherd feedback`，期待回�
 
 ## approve/revise 格式
 
-结论结构化（CONTRACT §9 ①），上报 coordinator：
+结论结构化（CONTRACT §9 ①），严格按不同结论路由给对应角色：
 
 - `approve: <理由要点>` — 附一句通过依据（验证命令结果 / DoD 逐条过）。
 - `revise: <问题清单逐条>` — 每条: 位置 + 问题 + 修法，让 executor 能逐条落地，不重审方向。
-- **结论写文件**：审查结论落盘 session 目录平铺 `~/.config/coherd/sessions/<ws>-<TASK_TS>-$$/<id>.<verdict>-<HHMMSS>.md`（verdict=approve/revise/discuss；id 前缀防平铺撞名，秒戳到轮，多轮不撞，与 <id>.task.md 同目录）；送达时附文件路径（不贴结论正文）：**approve → `coherd notify` 只发 coordinator 一条**（单收件人，唯一权威回流；含需要 executor 动手的可执行 nit 时，另以 `coherd feedback` 单独发该 nit，**不重发第二条 approve**）；**revise → feedback 退回 executor（逐条清单）+ notify coordinator（回流）**（revise 必须让 executor 知道返工，非冗余）。
+- **结论写文件**：审查结论落盘 session 目录平铺 `~/.config/coherd/sessions/<ws>-<TASK_TS>-$$/<id>.<verdict>-<HHMMSS>.md`（verdict=approve/revise/discuss；id 前缀防平铺撞名，秒戳到轮，多轮不撞，与 <id>.task.md 同目录）；送达时附文件路径（不贴结论正文）：
+  - 🟢 **approve**：→ `coherd notify` **只发 coordinator 一条**（单收件人，唯一权威回流；含需要 executor 动手的可执行 nit 时，另以 `coherd feedback` 单独发该 nit，**不重发第二条 approve**）。
+  - 🔴 **revise**：→ `coherd feedback` **退回 executor**（逐条清单让其返工）+ `coherd notify` 抄送 coordinator（仅作回流进度）。
 
 ## 升级仲裁
 
