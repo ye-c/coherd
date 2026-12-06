@@ -164,7 +164,7 @@ simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须
 
 | `git status --porcelain` | 覆盖 | 谁做 |
 | ------ | ------ | ------ |
-| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`）+ 一次性运维动作（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁） | 任何槽位直接做，不开票 |
+| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ 一次性运维动作（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁） | 任何槽位直接做，不开票 |
 | 命中**仓库**内路径 | 源码、测试、工程配置（`.gitignore` / `pyproject.toml` / CI）、文档、`roles/` 契约 | dev（开票分派） |
 | 只命中 session 协作元数据 | `~/.config/coherd/sessions/**` 下的 spec / plan / tracker / verdict | led 直接写 |
 | 判不准 | — | 归入「仓库内路径」→ dev |

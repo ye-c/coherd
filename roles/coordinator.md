@@ -34,6 +34,15 @@
 - **待机 = 本回合结束**（CONTRACT §0 `idle` 条）：本回合不再产生任何动作即已待机；宿主挂起与否无需自证，无需向任何 peer 确认唤醒是否生效。
 - **分派发出即结束本回合**：**本轮次分派（含多 executor 分派）全部发出后**，本回合立即终止，**不得再发任何 tool call**——含 `coherd task list`、`herdr agent list`、读 `events.log` 等一切"看看进展"的动作。进度只由回流事件驱动（executor 交审 / reviewer 结论 / 阻塞上报），不由 coordinator 自查；探活禁令判据见 CONTRACT §7。
 
+## 集群状态检查（优先 coherd status）
+
+需检查集群拓扑与各 agent 槽位在位/运行态（响应用户对集群状态的询问，或进行冷启动/环境排查）时：
+
+- **优先使用 `coherd status`**：以单行输出获取各槽位摘要（`name` / `agent_status` / `cwd`），载荷最低且不侵入 peer；
+- **严禁绕过调裸命令**：严禁直接调用 `herdr agent list`、`ps` / `pgrep` 查对端进程；
+- **禁用于主循环轮询探活**：`coherd status` 仅供按需检查集群当前在位状态，**严禁在分派后作为等待回流时的轮询手段**（分派发出即结束本回合，探活禁令见 CONTRACT §7）；
+- **区分集群状态与任务进度**：集群状态看槽位运行态（`coherd status`），任务进度看任务票据生命周期（`coherd task list`），二者不可混用。
+
 ## 进度查询（唯一手段）
 
 想知道某票任务走到哪一步 → **只用 `coherd task list`**（及 `coherd task show <ID>`），输出仅含标识/状态/建日/任务名，载荷最低。

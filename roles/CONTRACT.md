@@ -183,6 +183,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 | CLI 命令 | 文件操作 | 数据含义 |
 | ------ | ------ | ------ |
+| `coherd status` | 调 `herdr agent list` 提取各槽位简要字段（name / agent_status / cwd） | 只读集群槽位状态（禁用于轮询探活） |
 | `coherd task new` | 建 session 目录平铺 sessions/<ws>-*/<id>.task.md（id = <ws>-<YYYYMMDDHHMMSS>-<NN>，同秒多票递增序号，01–99，耗尽即失败；无 session 目录自建 <ws>-<本地ts>-<pid>，查重防注入） | 创建任务记录 |
 | `coherd task list` | 列 sessions/<ws>-*/<id>.task.md 摘要（glob session 平铺；--ws / --status 读 frontmatter 过滤，malformed 跳过告警） | 只读枚举 |
 | `coherd task show <ID>` | 打印 sessions/<session>/<id>.task.md 完整 tracker（frontmatter + body） | 只读查看 |
@@ -248,7 +249,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 | `git status --porcelain` | 覆盖 | 谁做 |
 | ------ | ------ | ------ |
-| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`）+ **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁） | 任何槽位直接做，不开票 |
+| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁） | 任何槽位直接做，不开票 |
 | 命中**仓库**内路径 | 源码、测试、工程配置（`.gitignore` / `pyproject.toml` / CI）、文档、`roles/` 契约 | executor（开票分派） |
 | 只命中 session 协作元数据 | `~/.config/coherd/sessions/**` 下的 spec / plan / tracker / verdict | coordinator / reviewer 直接写 |
 | 判不准 | — | 归入「仓库内路径」→ executor |
