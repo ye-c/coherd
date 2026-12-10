@@ -106,7 +106,8 @@ tracker：
 coherd task new -t "任务名" -o "目标 + 为什么" -d "可验证完成定义" --output "产出路径"
 #   可选: --ws / --status pending|active|done / --body / --parent-spec <spec id> / --gate <单行命令>
 #   → 写 ~/.config/coherd/sessions/<session>/<id>.task.md 并打印路径
-coherd task list [--ws <ws>] [--status <状态>]   # 摘要：id / status / 建日 / task_name
+coherd task list [--ws <ws>] [--status <状态>] [--all]   # 摘要：id / status / 建日 / task_name
+#   缺省作用域 = 当前 ws（HERDR_WORKSPACE_ID），--all 跨 ws；缺省折叠 done 为一行计数，归档用 --status done
 coherd task show <ID>                            # 完整 tracker（frontmatter + 正文）
 coherd task status <ID> --set pending|active|done
 ```

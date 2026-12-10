@@ -103,7 +103,7 @@ coordinator→executor 每条任务**必须**包含以下 4 字段，缺失即�
 
 - **工件元数据四键**：spec 与 plan 文件头固定四键——`id` / `kind`（`spec` 或 `plan`）/ `created_at`（`%Y-%m-%dT%H:%M:%SZ`）/ `parent_spec`（plan 填同标识 spec id，spec 留空串）。由 coordinator 手写遵守，**工具层不解析不校验**。
 
-- **session 目录与文件命名（单一权威）**：session 目录 `~/.config/coherd/sessions/<ws>-<TASK_TS>-$$/`，由 bin/coherd 每启动 `mkdir -p` 创建并写死进 brief（standalone CLI 由 `session_dir_for(create=True)` 自建）；其下平铺 `<id>.task.md`（tracker 入口，id 由 `coherd task new` / `next_id` 生成）、`<id>.spec.md`、`<id>.plan.md`、reviewer 结论 `<id>.<verdict>-<HHMMSS>.md`——id 前缀防平铺撞名，`task list` glob `*.task.md` 不误抓。
+- **session 目录与文件命名（单一权威，同时是后缀白名单）**：session 目录 `~/.config/coherd/sessions/<ws>-<TASK_TS>-$$/`，由 bin/coherd 每启动 `mkdir -p` 创建并写死进 brief（standalone CLI 由 `session_dir_for(create=True)` 自建）；其下平铺且**只允许**下列后缀：`<id>.task.md`（tracker 入口，id 由 `coherd task new` / `next_id` 生成）、`<id>.spec.md`、`<id>.plan.md`、`<id>.dispatch.md`（分派单/任务单正文落盘）、`<id>.result.md`（执行者回执）、reviewer 结论 `<id>.<verdict>-<HHMMSS>.md`——id 前缀防平铺撞名，`task list` glob `*.task.md` 不误抓。**手写长正文要落盘就落 `.dispatch.md`**：不得借 `.task.md`（借用即污染 tracker 枚举面），也不用自造后缀。
 - **tracker 权威副本与 FK**：分派前 coordinator 把 4 字段落盘 `<id>.task.md`，executor 契约上不可写（运行时不强制，靠流程保障 + 事后核对，见 §5）；`coherd task new --parent-spec <id>` 写 frontmatter `parent_spec`（FK 追溯，值 = spec id，缺省空串）。
 - **门禁字段（gate）**：tracker 可选 `gate`（单行字符串，**非必填**，历史记录缺省合法）；`coherd task new --gate '<命令>'` 写入。执行语义固定：**仓库根 + `bash -lc` + 继承环境**，需净化环境的命令自带 `env -u VAR ...` 前缀，不依赖审查者侧处理；只承诺本机可执行，**不承诺跨机一致**。工具层只校验格式（拒换行、拒单字 `|`），不判断命令含义、不决定跑不跑。**tracker `gate` 是执行权威**；plan「门禁与验证」里的命令只是初稿，二者不一致时以 tracker 为准（改 tracker 归 coordinator）。
 - **依赖留正文**：任务间依赖以任务正文手记表达，不进记录结构、不进 CLI 参数——工具层不做拓扑编排或阻塞判定。
@@ -148,7 +148,7 @@ reviewer **最小审查集**（每次审查必做，顺序固定 = 五查）：
 - **revise 上限 3 轮**：仍不通过 → 升级 coordinator 仲裁（改判 / 拆任务 / 终止）。
 - reviewer 不得代改被审产出（= 自审自己的修改），问题一律退回 executor（角色分离见 §1）。
 - **DoD 语义变更归 coordinator**：revise 若改动 DoD 验收标准（非实现级修订），必经 coordinator 更新 tracker，不走 rev→exe→rev 直通绕过。
-- **归档视图**：无独立归档——历史任务文件永久平铺留在 `sessions/<ws>-<TASK_TS>-$$/` session 目录，归档视图 = `coherd task list --status done`（CLI 无 archive 命令）。
+- **归档视图**：无独立归档——历史任务文件永久平铺留在 `sessions/<ws>-<TASK_TS>-$$/` session 目录，归档视图 = `coherd task list --status done`（CLI 无 archive 命令）。缺省 `task list` 只列 pending/active 明细并折叠 done，正是为把归档噪音挡在进度查询之外。
 
 ## 5. 工具白名单（C）
 
@@ -184,7 +184,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 | CLI 命令 | 文件操作 | 数据含义 |
 | ------ | ------ | ------ |
 | `coherd task new` | 建 session 目录平铺 sessions/<ws>-*/<id>.task.md（id = <ws>-<YYYYMMDDHHMMSS>-<NN>，同秒多票递增序号，01–99，耗尽即失败；无 session 目录自建 <ws>-<本地ts>-<pid>，查重防注入） | 创建任务记录 |
-| `coherd task list` | 列 sessions/<ws>-*/<id>.task.md 摘要（glob session 平铺；--ws / --status 读 frontmatter 过滤，malformed 跳过告警） | 只读枚举 |
+| `coherd task list` | 列 sessions/<ws>-*/<id>.task.md 摘要（glob session 平铺；--ws / --status 读 frontmatter 过滤；**缺省作用域 = 当前 ws**，`--all` 跨 ws；**缺省视图折叠 done 为一行计数**，归档走 `--status done`；**结构性非法**（frontmatter 损坏 / id 与文件名不符）跳过，**字段不合规**（缺必填）仍列出，两类均**聚合成一行告警**） | 只读枚举 |
 | `coherd task show <ID>` | 打印 sessions/<session>/<id>.task.md 完整 tracker（frontmatter + body） | 只读查看 |
 | `coherd task status <ID> --set <s>` | 改 frontmatter 的 status 字段（非法值拒绝，ID 不存在报错） | 更新状态 |
 

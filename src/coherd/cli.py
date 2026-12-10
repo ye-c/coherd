@@ -231,36 +231,100 @@ def new(
 
 @task_app.command(name="list")
 def list_cmd(
-    ws: str = typer.Option(None, "--ws", help="按 workspace 过滤（缺省全 ws）"),
+    ws: str = typer.Option(
+        None,
+        "--ws",
+        help="按 workspace 过滤（缺省取 HERDR_WORKSPACE_ID 小写 = 当前集群）",
+    ),
     status: str = typer.Option(None, "--status", help=f"按状态过滤（{T.STATUSES}）"),
+    all_ws: bool = typer.Option(
+        False, "--all", help="跨全部 workspace 枚举（缺省只列当前 ws）"
+    ),
 ) -> None:
-    """列 tracker 摘要（id / status / 建日 / task_name）。"""
+    """列 tracker 摘要（id / status / 建日 / task_name）。
+
+    缺省作用域 = 当前 ws（HERDR_WORKSPACE_ID），避免集群内拿到别的 ws 的历史噪音；
+    缺省视图只列 pending/active 明细，done 折成一行计数（归档用 --status done / --all）。
+    头部恒打印 scope + 各态计数：折叠与作用域都必须可见，禁静默截断。
+    """
     if status is not None and status not in T.STATUSES:
         _fatal(f"status 非法: {status!r}（需 {T.STATUSES}）")
+    # 作用域解析优先级：显式 --ws > --all > env 派生（派生不到则不限，头部标明）
+    if ws is not None:
+        scope, scope_note = ws, f"ws={ws}（--ws）"
+    elif all_ws:
+        scope, scope_note = None, "all（--all）"
+    else:
+        scope = _push.ws_from_env()
+        scope_note = f"ws={scope}" if scope else "all（HERDR_WORKSPACE_ID 未设置）"
     if not T.SESSIONS_DIR.is_dir():
         typer.echo("无 tracker（sessions 目录不存在）")
         return
     rows: list[dict] = []
+    bad: list[str] = []
+    invalid: list[str] = []
     for p in sorted(T.SESSIONS_DIR.glob("*/*.task.md")):
+        # 非法 tracker 告警必须与本次作用域同步：别的 ws 的坏文件不占本集群的 context
+        in_scope = scope is None or p.parent.name.startswith(f"{scope}-")
         try:
             data = T.load(p)
+        except ValueError:
+            if in_scope:
+                bad.append(p.name)
+            continue
+        if not T.id_matches_filename(p, data):
+            if in_scope:
+                bad.append(p.name)
+            continue
+        try:
+            T.validate(data)
         except ValueError as e:
-            # 容错:枚举列表遇 malformed/旧格式 tracker 跳过并告警,不拖垮整体
-            typer.echo(f"警告: 跳过非法 tracker {p}: {e}", err=True)
-            continue
-        if ws is not None and data.get("ws") != ws:
-            continue
-        if status is not None and data.get("status") != status:
+            # 字段不合规≠不可消费：仍列出（跳过会漏真实在办票），只点名告警
+            if in_scope:
+                invalid.append(f"{p.name}: {e}")
+        if scope is not None and data.get("ws") != scope:
             continue
         rows.append(data)
-    if not rows:
-        typer.echo("无匹配 tracker")
-        return
+    if bad:
+        # 聚合为一行：逐个文件报警在大历史树上会吃掉上千字节 context（见 task list 载荷优化）
+        head = bad[:3] + ([f"…共 {len(bad)}"] if len(bad) > 3 else [])
+        typer.echo(
+            f"警告: 跳过 {len(bad)} 个非法 tracker（frontmatter 损坏或 id 与文件名不符）: "
+            + "，".join(head),
+            err=True,
+        )
+    counts = {s: 0 for s in T.STATUSES}
+    for d in rows:
+        s = d.get("status", "")
+        if s in counts:
+            counts[s] += 1
+    typer.echo(
+        f"scope: {scope_note}  " + "  ".join(f"{s}={counts[s]}" for s in T.STATUSES)
+    )
+    # 缺省视图折叠 done（归档靠 --status done），显式 --status 则给全量明细
+    if status is None:
+        shown = [r for r in rows if r.get("status") != "done"]
+    else:
+        shown = [r for r in rows if r.get("status") == status]
+    if not shown:
+        typer.echo("无匹配 tracker" if status is not None else "无进行中 tracker")
     # 按 id（ws-YYYYMMDD-序号）字典序 = 按日期 + 序号
-    for d in sorted(rows, key=lambda x: x.get("id", "")):
+    for d in sorted(shown, key=lambda x: x.get("id", "")):
         typer.echo(
             f"{d.get('id', '?'):<22} {d.get('status', '?'):<8} "
             f"{str(d.get('created_at', ''))[:10]}  {d.get('task_name', '')}"
+        )
+    if status is None and counts["done"]:
+        typer.echo(
+            f"… done {counts['done']} 条已折叠（coherd task list --status done"
+            f"{' --all' if all_ws else ''} 查看归档）"
+        )
+    if invalid:
+        head = invalid[:3] + ([f"…共 {len(invalid)}"] if len(invalid) > 3 else [])
+        typer.echo(
+            f"警告: {len(invalid)} 个 tracker 字段不合规（仍列出，未按契约 4 字段落盘）: "
+            + "；".join(head),
+            err=True,
         )
 
 

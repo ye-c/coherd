@@ -36,7 +36,7 @@
 
 ## 进度查询（唯一手段）
 
-想知道某票任务走到哪一步 → **只用 `coherd task list`**（及 `coherd task show <ID>`），输出仅含标识/状态/建日/任务名，载荷最低。
+想知道某票任务走到哪一步 → **只用 `coherd task list`**（及 `coherd task show <ID>`），输出仅含标识/状态/建日/任务名，载荷最低。缺省作用域 = 本 ws（`--all` 才跨 ws）、缺省折叠 done，即「本集群进行中」一屏内可见；需要别的 ws 或归档时显式传 `--all` / `--status done`。
 
 - **读对端全文不是进度查询手段**：`herdr agent read` 的许可与配额见 CONTRACT §0 `pull` 条（仅重发前证据核对）；
 - **读 `events.log` 不是进度查询手段**：session 审计日志属用户活性观测（`docs/activity.md`）；
@@ -85,7 +85,7 @@
 
 **预审与拆票**
 - 高风险/多权衡工件 → 把 spec 与 plan **同批**抛 reviewer 预审（`coherd feedback` 期待回执）；`approve`（notify 回流）放行拆票，`revise`（feedback 退回）修订后重抛或定案；低风险工件随任务走，实现后补忠实度审查。**工件变更归 coordinator**（CONTRACT §4）。
-- 拆 ticket：按 spec 垂直切片，每片 = 4 字段 + `parent_spec` FK + 可选 `gate` 门禁命令（`coherd task new --gate '<单行命令>'`，执行语义见 CONTRACT §3）；每片可独立验证。
+- 拆 ticket：按 spec 垂直切片，每片 = 4 字段 + `parent_spec` FK + 可选 `gate` 门禁命令（`coherd task new --gate '<单行命令>'`，执行语义见 CONTRACT §3）；每片可独立验证。**分派正文过长需落盘时落 `<id>.dispatch.md`**（后缀白名单见 CONTRACT §3），不得手建 `<任意名>.task.md`——那份后缀被 `task list` 当 tracker 枚举面。
 - **门禁命令编写**：单行、在本机仓库根可执行；需要净化环境时自带 `env -u VAR ...`（不依赖 reviewer 侧处理）。门禁仅挡明显链式注入、不构成沙箱——命令即信任，别写危险链。
 - **预审仲裁定案**：预审 revise 满 3 轮仍未 `approve` 工件 → coordinator 强制仲裁定案（改规格定案 / 降级替代 / 终止分派），不得继续抛审（CONTRACT §4 预审轮次上限）。
 - **libero 不参与**预审——审查判定权 reviewer 独占（CONTRACT §4）。

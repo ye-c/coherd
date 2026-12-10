@@ -168,5 +168,38 @@ class D10MappingCompletenessTest(unittest.TestCase):
         self.assertIn("revise 回流 coordinator", _d10_line())
 
 
+def _naming_line() -> str:
+    """取 CONTRACT.md 命名条单行（§3 单一权威）——后缀白名单只在此处定义，其余文档只引用。"""
+    for line in _read("CONTRACT.md").splitlines():
+        if line.startswith("- **session 目录与文件命名"):
+            return line
+    raise AssertionError("CONTRACT.md 未找到 session 文件命名条")
+
+
+class ArtifactSuffixWhitelistTest(unittest.TestCase):
+    """工件后缀白名单：载体定义 + 作者侧指针 + 审查侧核查人（每条约束一个断言）。"""
+
+    def test_naming_line_lists_dispatch_carrier(self):
+        # 载体真空：手写分派正文没有名列可借 → 借 .task.md（wbx 8 文件实锤）
+        # 锁白名单枚举形态 `<id>.dispatch.md`，不能只命中正文提及（否则删枚举也不转红）
+        self.assertIn("`<id>.dispatch.md`", _naming_line())
+
+    def test_naming_line_lists_result_carrier(self):
+        self.assertIn("`<id>.result.md`", _naming_line())
+
+    def test_coordinator_points_to_dispatch_carrier(self):
+        self.assertIn(".dispatch.md", _read("coordinator.md"))
+
+    def test_simple_mode_carrier_covered(self):
+        self.assertIn(".dispatch.md", _read("CONTRACT-simple.md"))
+
+    def test_reviewer_checks_suffix_whitelist(self):
+        # 无核查人 = 默认被绕过（AGENTS.md 铁律 5）：预审必查文件名后缀
+        self.assertIn("后缀白名单", _read("reviewer.md"))
+
+    def test_led_self_review_checks_suffix_whitelist(self):
+        self.assertIn("后缀白名单", _read("led.md"))
+
+
 if __name__ == "__main__":
     unittest.main()

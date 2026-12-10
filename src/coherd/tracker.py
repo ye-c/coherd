@@ -205,6 +205,15 @@ def find_tracker(task_id: str) -> dict:
     return load(p)
 
 
+def id_matches_filename(track: Path, data: dict) -> bool:
+    """tracker 不变量：文件名 `<id>.task.md` 的 stem 必须等于 frontmatter `id`。
+
+    两者脱钩时 `task show <id>` / `tracker_path(id)` 按 id 找文件名必失败，
+    故视为非法 tracker（与 frontmatter 损坏同类处理）。
+    """
+    return data.get("id", "") == track.name[: -len(".task.md")]
+
+
 def set_status(task_id: str, status: str, body: str = "") -> None:
     """更新 tracker 状态落 frontmatter（保留原 body）。非法 status / ID 不存在均抛错。"""
     if status not in STATUSES:

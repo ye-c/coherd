@@ -14,6 +14,23 @@ from coherd import tracker as T
 
 WS = "w37"
 
+# 宿主 herdr pane 内跑测试会泄漏 HERDR_WORKSPACE_ID，使 `coherd task list` 缺省作用域变成宿主 ws
+# （本仓已踩两次同型：PR #21 / #25）。模块级摘净，tearDownModule 还原原值。
+_SAVED_ENV: dict[str, str | None] = {}
+
+
+def setUpModule():
+    for k in ("HERDR_WORKSPACE_ID",):
+        _SAVED_ENV[k] = os.environ.pop(k, None)
+
+
+def tearDownModule():
+    for k, v in _SAVED_ENV.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
 
 def make_data(
     task_id: str, status: str = "pending", ws: str = WS, gate: str | None = None
@@ -354,8 +371,10 @@ class SessionDirTest(SessionsDirMixin, unittest.TestCase):
         res = runner.invoke(app, ["task", "list", "--ws", "w37"])
         self.assertEqual(res.exit_code, 0, res.stdout + res.stderr)
         self.assertIn("w37-20260828084854", res.stdout)
-        self.assertIn("w37-20260828091158", res.stdout)
         self.assertNotIn("w2c-202608260001", res.stdout)
+        # 缺省视图折叠 done 明细，只给计数（归档用 --status done）
+        self.assertNotIn("w37-20260828091158", res.stdout)
+        self.assertIn("done 1 条已折叠", res.stdout)
 
     def test_list_status_filter(self):
         T.write_new(make_data("w37-20260828084854", ws="w37"))
@@ -531,6 +550,143 @@ class SessionDirTest(SessionsDirMixin, unittest.TestCase):
         res = runner.invoke(app, ["task", "list", "--ws", "was"])
         self.assertEqual(res.exit_code, 0)
         self.assertRegex(res.stdout, r"was-20261120003153-01\s+pending\s+2026")
+
+
+class TaskListScopeTest(SessionsDirMixin, unittest.TestCase):
+    """`coherd task list` 缺省作用域 = 当前 ws（HERDR_WORKSPACE_ID）+ done 折叠。
+
+    HERDR_WORKSPACE_ID 必须摘净后再在用例内显式赋值：宿主 pane 内跑测试泄漏该变量会让
+    「缺省不限」用例假红（同型事故见 PR #21 / #25）。
+    """
+
+    KEY = "HERDR_WORKSPACE_ID"
+
+    def setUp(self):
+        super().setUp()
+        self._saved = os.environ.get(self.KEY)
+        os.environ.pop(self.KEY, None)
+        self.addCleanup(self._restore_lazy)
+
+    def _restore_lazy(self):
+        if self._saved is None:
+            os.environ.pop(self.KEY, None)
+        else:
+            os.environ[self.KEY] = self._saved
+
+    def _list(self, *args: str):
+        from typer.testing import CliRunner
+
+        from coherd import cli
+
+        try:
+            runner = CliRunner(mix_stderr=False)
+        except TypeError:
+            runner = CliRunner()
+        return runner.invoke(cli.app, ["task", "list", *args])
+
+    def _seed(self):
+        T.write_new(make_data("w99-20261120000000-01", ws="w99", status="pending"))
+        T.write_new(make_data("w99-20261120000000-02", ws="w99", status="done"))
+        T.write_new(make_data("w88-20261120000000-01", ws="w88", status="active"))
+
+    def test_default_scope_is_env_ws(self):
+        self._seed()
+        os.environ[self.KEY] = "W99"
+        res = self._list()
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertIn("w99-20261120000000-01", res.stdout)
+        self.assertNotIn("w88-20261120000000-01", res.stdout)
+        self.assertIn("scope: ws=w99", res.stdout)
+
+    def test_explicit_ws_and_all_widen_scope(self):
+        self._seed()
+        os.environ[self.KEY] = "W99"
+        by_flag = self._list("--ws", "w88")
+        self.assertEqual(by_flag.exit_code, 0, by_flag.output)
+        self.assertIn("w88-20261120000000-01", by_flag.stdout)
+        self.assertNotIn("w99-20261120000000-01", by_flag.stdout)
+        all_ws = self._list("--all")
+        self.assertEqual(all_ws.exit_code, 0, all_ws.output)
+        self.assertIn("w88-20261120000000-01", all_ws.stdout)
+        self.assertIn("w99-20261120000000-01", all_ws.stdout)
+
+    def test_no_env_falls_back_to_all_and_says_so(self):
+        self._seed()
+        res = self._list()
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertIn("w88-20261120000000-01", res.stdout)
+        self.assertIn("scope: all", res.stdout)
+
+    def test_done_folded_by_default(self):
+        self._seed()
+        os.environ[self.KEY] = "W99"
+        res = self._list()
+        self.assertIn("done=1", res.stdout)
+        self.assertNotIn("w99-20261120000000-02", res.stdout)
+        self.assertIn("done 1 条已折叠", res.stdout)
+
+    def test_tracker_bad_files_warned_in_one_line(self):
+        """非法 tracker（frontmatter 损坏 / id 与文件名不符）聚合成一行告警，不逐文件刷屏。"""
+        os.environ[self.KEY] = "W99"
+        sess = self.sessions / "w99-20261120000000-777"
+        sess.mkdir(parents=True)
+        (sess / "w99-20261120000000-09.task.md").write_text("dummy", encoding="utf-8")
+        T.write_new(make_data("w99-20261120000000-10", ws="w99"))
+        mismatch = sess / "w99-20261120000000-11.task.md"
+        mismatch.write_text(
+            T.render_frontmatter(make_data("w99-other-id", ws="w99")), encoding="utf-8"
+        )
+        res = self._list()
+        self.assertEqual(res.exit_code, 0, res.output)
+        err = getattr(res, "stderr", "")
+        self.assertEqual(err.count("非法 tracker"), 1, err)
+        self.assertIn("跳过 2 个非法 tracker", err)
+        self.assertNotIn("w99-20261120000000-11", res.stdout)
+
+    def test_field_invalid_tracker_still_listed_with_one_line_warning(self):
+        """字段不合规（缺必填）→ 仍列出（跳过会漏真实在办票）+ 聚合成一行告警。"""
+        os.environ[self.KEY] = "W99"
+        sess = self.sessions / "w99-20261120000000-888"
+        sess.mkdir(parents=True)
+        data = make_data("w99-20261120000000-07", ws="w99")
+        del data["output_path"]
+        (sess / "w99-20261120000000-07.task.md").write_text(
+            T.render_frontmatter(data), encoding="utf-8"
+        )
+        res = self._list()
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertIn("w99-20261120000000-07", res.stdout)
+        err = getattr(res, "stderr", "")
+        self.assertEqual(err.count("字段不合规"), 1, err)
+        self.assertNotIn("跳过", err)  # 不合规走「仍列出」分支，不走「跳过」分支
+
+    def test_clean_tree_warns_nothing(self):
+        os.environ[self.KEY] = "W99"
+        T.write_new(make_data("w99-20261120000000-01", ws="w99"))
+        res = self._list()
+        self.assertEqual(getattr(res, "stderr", ""), "")
+
+    def test_status_done_still_lists_detail(self):
+        self._seed()
+        os.environ[self.KEY] = "W99"
+        res = self._list("--status", "done")
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertIn("w99-20261120000000-02", res.stdout)
+        self.assertNotIn("已折叠", res.stdout)
+
+
+class TrackerFilenameInvariantTest(SessionsDirMixin, unittest.TestCase):
+    """文件名 stem 必须等于 frontmatter id——脱钩则 task show <id> 定位必失败。"""
+
+    def test_matching_id_accepted(self):
+        p = T.write_new(make_data("w37-20260828084854"))
+        self.assertTrue(T.id_matches_filename(p, T.load(p)))
+
+    def test_mismatched_id_rejected(self):
+        p = T.write_new(make_data("w37-20260828084854"))
+        data = T.load(p)
+        data["id"] = "w37-other"
+        self.assertFalse(T.id_matches_filename(p, data))
 
 
 if __name__ == "__main__":

@@ -109,7 +109,7 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 - **不代改**：问题一律退回 dev；led 改被审产出 = 自审自己的修改，破坏角色分离。
 - **DoD 语义变更归 led**：先更新 tracker，再以新分派明示 dev；**不得用 `revise:` 夹带需求变更**（H2 的信号级硬规则，见 `roles/dev.md`）。
 - **规约漂移**：dev 以 `coherd feedback` 回传（受影响任务 + 现实阻碍 + 待修订假设）→ led 冻结任务、修订 spec/plan，回应三选一（改规格重派 / 降级替代 / 终止），禁止只回「收到」；规格或 DoD 变更后既有 approve 作废，重新分派须声明 `重审 <任务名>：旧 approve <结论文件绝对路径> 因规格/DoD <标识或项> 变更作废` + 新工件路径。
-- 结论落盘 session 平铺 `<id>.<verdict>-<HHMMSS>.md`（verdict=approve/revise；秒戳到轮，与 `<id>.task.md` 同目录）——led 自审亦留证据链。
+- 结论落盘 session 平铺 `<id>.<verdict>-<HHMMSS>.md`（verdict=approve/revise；秒戳到轮，与 `<id>.task.md` 同目录）——led 自审亦留证据链。分派单/回执正文需落盘时用 `<id>.dispatch.md` / `<id>.result.md`（后缀白名单同 CONTRACT §3），不得手建 `<任意名>.task.md`。
 
 ## 5. 工具白名单（行为级）
 
