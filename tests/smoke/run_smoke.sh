@@ -67,8 +67,13 @@ case_t2() {
   contains "dev brief 指 CONTRACT-simple.md" "CONTRACT-simple.md" "$st/brief_wsm1-dev"
   contains "dev brief 指 dev.md" "dev.md" "$st/brief_wsm1-dev"
   contains "dev brief 单 standby 指令 (指向 led)" 'coherd notify wsm1-led "standby"' "$st/brief_wsm1-dev"
+  # 启动段白名单 + 两条硬约束: 实测"非 intercom"表述仍会双发, "用 bash 执行"仍会丢 background
+  contains "dev brief 启动白名单" "其余一律不做" "$st/brief_wsm1-dev"
+  contains "dev brief 只用 bash 不用 intercom" "只用 bash(不用 intercom)" "$st/brief_wsm1-dev"
+  contains "dev brief 前台不用 background" "前台跑(不用 background)" "$st/brief_wsm1-dev"
   contains "led brief 指 led.md" "led.md" "$st/brief_wsm1-led"
-  contains "led brief 待机=被动接收" "被动接收不回执" "$st/brief_wsm1-led"
+  # 入站 standby 是独立回合: 仅"被动接收不回执"五字不够, 必须有终止动作(实测 weak 模型会广播回一条)
+  contains "led brief 入站 standby 给终止动作" "直接结束本回合" "$st/brief_wsm1-led"
 }
 
 case_t3() {
@@ -102,6 +107,7 @@ case_t4() {
   contains "三角色 brief 指 CONTRACT.md" "CONTRACT.md" "$st/brief_wtri1-coordinator"
   eq "三角色 brief 不含 CONTRACT-simple" "0" "$(grep -cF -- 'CONTRACT-simple' "$st/brief_wtri1-coordinator")"
   contains "三角色 brief 回执指 §7 D10" "CONTRACT §7 D10" "$st/brief_wtri1-coordinator"
+  contains "三角色 coordinator brief 入站 standby 给终止动作" "直接结束本回合" "$st/brief_wtri1-coordinator"
   eq "跨 label: tri1 rename 全用自身 ws slug" "0" "$(awk -F'|' '{print $2}' "$st/renames" | grep -cv '^wtri1-')"
 
   state t4sim; st="$COHERD_SMOKE_STATE"
@@ -209,6 +215,7 @@ libero|pane-tab-5" "$(cat "$st/tab_labels")"
   contains "-e 3: exec-2 brief 角色未被污染" "你是 executor · agent 名 wsm21-executor-2" "$st/brief_wsm21-executor-2"
   contains "-e 3: exec-3 brief 角色未被污染" "你是 executor · agent 名 wsm21-executor-3" "$st/brief_wsm21-executor-3"
   contains "-e 3: standby 指向 coordinator" "coherd notify wsm21-coordinator \"standby\"" "$st/brief_wsm21-executor-2"
+  contains "-e 3: standby 前台不用 background" "前台跑(不用 background)" "$st/brief_wsm21-executor-2"
 }
 
 case_t9() { # -e 1 与不带参数等价
