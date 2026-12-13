@@ -161,15 +161,18 @@ def glob_session_dir(ws: str) -> Path | None:
 
 
 def session_dir_for(ws: str, create: bool = False) -> Path:
-    """解析 ws 的 session 目录：有合格者 → 最新；无且 create → 自建 sessions/<ws>-<本地ts>-<pid>（平铺写入口）。"""
+    """解析 ws 的 session 目录：有合格者 → 最新；无且 create → 自建 sessions/<ws>-<本地ts>-<pid>（平铺写入口 + tmp/ 子目录）。"""
     session = glob_session_dir(ws)
     if session is not None:
+        if create:
+            (session / "tmp").mkdir(parents=True, exist_ok=True)
         return session
     if not create:
         raise FileNotFoundError(f"无 session 目录（ws={ws}）: {SESSIONS_DIR}")
     ts = datetime.now().strftime("%Y%m%d%H%M%S")
     session = SESSIONS_DIR / f"{ws}-{ts}-{os.getpid()}"
     session.mkdir(parents=True, exist_ok=True)
+    (session / "tmp").mkdir(parents=True, exist_ok=True)
     return session
 
 

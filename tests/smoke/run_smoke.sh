@@ -47,7 +47,7 @@ slug_of() { printf 'w%s' "$1"; }   # label → agent 名前缀 (ws id = w<LABEL 
 
 case_t2() {
   printf '\n== T2: coherd -s 起 2 tab (1 led / 2 dev) + 2 agent + brief 送达锚\n'
-  state t2; local st="$COHERD_SMOKE_STATE"
+  state t2; local st="$COHERD_SMOKE_STATE" sess
   run_coherd t2 -s "$WORK/repo" sm1 || { bad "coherd -s 退出非 0: $(cat "$st/out-t2")"; return; }
 
   eq "pane run 恰好 2 条" "2" "$(wc -l <"$st/runs" | tr -d ' ')"
@@ -72,6 +72,9 @@ case_t2() {
   contains "dev brief 只用 bash 不用 intercom" "只用 bash(不用 intercom)" "$st/brief_wsm1-dev"
   contains "dev brief 前台不用 background" "前台跑(不用 background)" "$st/brief_wsm1-dev"
   contains "led brief 指 led.md" "led.md" "$st/brief_wsm1-led"
+  sess="$(ls -d "$HOME"/.config/coherd/sessions/wsm1-* 2>/dev/null | head -1)"
+  if [ -d "$sess/tmp" ]; then ok "session tmp 子目录已建"; else bad "session tmp 子目录缺失: $sess/tmp"; fi
+  contains "dev brief 注入 session tmp 路径" "临时目录: $sess/tmp" "$st/brief_wsm1-dev"
   # 入站 standby 是独立回合: 仅"被动接收不回执"五字不够, 必须有终止动作(实测 weak 模型会广播回一条)
   contains "led brief 入站 standby 给终止动作" "直接结束本回合" "$st/brief_wsm1-led"
 }

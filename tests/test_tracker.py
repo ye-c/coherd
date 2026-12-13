@@ -75,6 +75,10 @@ class LayoutTest(SessionsDirMixin, unittest.TestCase):
         self.assertFalse((p.parent / "task.md").exists())
         self.assertFalse((self.sessions / WS / "w37-20260828084854.md").exists())
 
+    def test_session_dir_for_creates_tmp_subdir(self):
+        p = T.session_dir_for("w99", create=True)
+        self.assertTrue((p / "tmp").is_dir())
+
     def test_write_new_reuses_latest_session(self):
         p1 = T.write_new(make_data("w37-20260828084854"))
         p2 = T.write_new(make_data("w37-20260828091158"))

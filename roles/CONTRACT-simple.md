@@ -144,7 +144,7 @@ simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须
 - **I2 CLI 不编排**：simple 模式复用现有 CLI **零改动**；禁止为角色决策改 CLI。
 - **I3 隔离**：simple 模式不改变三角色模式任何行为；切模式只切 flag + brief + 布局。
 - **I4 消息契约不变**：标记注入、feedback/notify 语义、body 格式逐条沿用。
-- **I5 session 目录不变**：仍 `<ws>-<TASK_TS>-$$`，tracker/spec/verdict 文件命名不变。
+- **I5 session 目录与临时目录不变**：仍 `<ws>-<TASK_TS>-$$`，tracker/spec/verdict 文件命名不变；临时文件落点沿用 CONTRACT §3（session `tmp/`，仓根 `tmp/` 禁用）。
 
 ## 9. 事实源与同步
 

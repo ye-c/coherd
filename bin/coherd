@@ -507,7 +507,8 @@ _role_doc() { # role 名 → per-role 契约文档路径 (安装目录)
 # session 目录: 每启动一目录, 平铺任务文档; $$ 防同 ws 秒级二次启动撞目录 (不 export, agent pane 不继承 env)
 TASK_TS="$(date +%Y%m%d%H%M%S)"
 SESSION_DIR="$HOME/.config/coherd/sessions/${WS_SLUG}-${TASK_TS}-$$"
-mkdir -p "$SESSION_DIR"
+SESSION_TMP="$SESSION_DIR/tmp"
+mkdir -p "$SESSION_TMP"   # tmp 子目录随 session 建: 跨 session 隔离, 不碰仓库根 tmp/
 _contract_fp() { # 公共契约文件 → "契约指纹: <sha256 前 8 位>"; 取不到则无输出 (调用方跳过该行)
   local f="$1" h=""
   [ -f "$f" ] || return 0
@@ -552,8 +553,8 @@ _brief() { # 身份+名字 + 双@指路 + session + 契约指纹 + 启动白名�
   _fp="$(_contract_fp "$CONTRACT")"
   [ -n "$_fp" ] && _fp="
 $_fp"
-  printf '你是 %s · agent 名 %s\n公共契约 @%s\n角色细节 @%s\nsession %s%s\n\n%s\n回执: %s' \
-    "$1" "$2" "$CONTRACT" "$(_role_doc "$1")" "$SESSION_DIR" "$_fp" "$_boot" "$RECEIPT_REF"
+  printf '你是 %s · agent 名 %s\n公共契约 @%s\n角色细节 @%s\nsession %s\n临时目录: %s%s\n\n%s\n回执: %s' \
+    "$1" "$2" "$CONTRACT" "$(_role_doc "$1")" "$SESSION_DIR" "$SESSION_TMP" "$_fp" "$_boot" "$RECEIPT_REF"
 }
 # 送达确认: 用 state_change_seq 有界重投递。先取三角色基线 seq (agent get 失败→空串),
 # 第1轮 sleep BRIEF_GRACE 后统一 send-keys enter 提交框内文本, 第2轮重读 seq 验消费(涨=已消费);

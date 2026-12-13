@@ -201,5 +201,21 @@ class ArtifactSuffixWhitelistTest(unittest.TestCase):
         self.assertIn("后缀白名单", _read("led.md"))
 
 
+class SessionTempIsolationTest(unittest.TestCase):
+    """临时目录隔离：定义处 CONTRACT §3（仓外 session tmp/，禁仓根 tmp/，只清自身）。"""
+
+    def test_session_tmp_is_only_temp_landing(self):
+        self.assertIn("临时文件唯一落点", _naming_line())
+
+    def test_repo_root_tmp_is_forbidden(self):
+        self.assertIn("严禁写仓根 `tmp/`", _naming_line())
+
+    def test_cleanup_scoped_to_own_tmp(self):
+        self.assertIn("清理只清自身 `tmp/`", _naming_line())
+
+    def test_simple_mode_points_to_contract(self):
+        self.assertIn("临时文件落点沿用 CONTRACT §3", _read("CONTRACT-simple.md"))
+
+
 if __name__ == "__main__":
     unittest.main()
