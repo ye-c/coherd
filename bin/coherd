@@ -23,7 +23,7 @@
 #   横屏: reviewer 左上 / executor 右上 / coordinator 下全宽
 #   竖屏: coordinator 上 / reviewer 中 / executor 下 (均分三行)
 #   tabs:  每角色一 tab (1 coord / 2 rev / 3 exec), 4-libero / 5-watcher 预留空 tab 交用户手动加载
-#   N≥2 时强制 tabs 布局 (1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero 手动)
+#   N≥2 时强制 tabs 布局 (1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero 手动 / N+4 watcher 手动)
 #   simple(-s): 恒两 tab (1 led / 2 dev), 无需传 -t; -s -p 无意义(恒 tabs), 忽略并告警
 #
 # 幂等:  按 workspace label 查重, 已存在则聚焦后退出 (不重建); init 子命令除外: 先 close 再重建
@@ -77,7 +77,7 @@ coherd — 从零拉起 herdr 多 agent 协作集群
   LABEL           workspace 标签 (默认 repo basename)
 
 布局: 默认横屏; 加 -p 竖屏; 加 -t 每角色独立 tab (含手动 libero / watcher tab)
-      N≥2 时强制 tabs 布局 (1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero 手动)
+      N≥2 时强制 tabs 布局 (1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero 手动 / N+4 watcher 手动)
       simple(-s): led / dev 两 tab (1 led / 2 dev)
 EOF
 }
@@ -366,8 +366,9 @@ elif [ "$EXECUTORS" -gt 1 ]; then
   for (( i = 1; i <= EXECUTORS; i++ )); do
     EXEC_PANES+=("$(TAB "exec-${i}")")
   done
-  LIBERO_PANE="$(TAB libero)"       # 最后一个 tab 为 libero 手动角色
-  info "布局: tabs (coord=$COORD_PANE / rev=$REV_PANE / execs=${EXEC_PANES[*]} / libero=$LIBERO_PANE, libero 手动)"
+  LIBERO_PANE="$(TAB libero)"       # 倒数第二 tab 为 libero 手动角色
+  WATCHER_PANE="$(TAB watcher)"     # 最后 tab 备用空 tab, 不 spawn
+  info "布局: tabs (coord=$COORD_PANE / rev=$REV_PANE / execs=${EXEC_PANES[*]} / libero=$LIBERO_PANE, libero 手动 / watcher=$WATCHER_PANE, 空 tab)"
 elif [ "$TABS" = 1 ]; then
   COORD_PANE="$ROOT"                # root tab(#1) 已建, pane=coordinator
   # root tab 默认 label 为其编号 "1"; 改名 coord 使 tab 标签统一 coord/rev/exec/libero/watcher
@@ -656,7 +657,7 @@ unset _n _i _n_roles _round _all_done _st_blocked _seq_roles _seq_names _seq_bas
 if [ "$SIMPLE" = 1 ]; then
   info "集群就绪: workspace=$WS  simple=两角色  led=$LED_PANE  dev=$DEV_PANE  (契约见 $CONTRACT + led.md/dev.md)"
 elif [ "$EXECUTORS" -gt 1 ]; then
-  info "集群就绪: workspace=$WS  tabs=coord:$COORD_PANE rev:$REV_PANE execs:${EXEC_PANES[*]}  libero=$LIBERO_PANE(手动, 不 spawn)  (契约见 $CONTRACT + per-role)"
+  info "集群就绪: workspace=$WS  tabs=coord:$COORD_PANE rev:$REV_PANE execs:${EXEC_PANES[*]}  libero=$LIBERO_PANE(手动, 不 spawn)  watcher=$WATCHER_PANE(空 tab, 不 spawn)  (契约见 $CONTRACT + per-role)"
 elif [ "$TABS" = 1 ]; then
   info "集群就绪: workspace=$WS  tabs=coord:$COORD_PANE rev:$REV_PANE exec:$EXEC_PANE  libero=$LIBERO_PANE(手动, 不 spawn)  watcher=$WATCHER_PANE(空 tab, 不 spawn)  (契约见 $CONTRACT + per-role)"
 else

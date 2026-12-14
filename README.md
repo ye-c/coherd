@@ -78,7 +78,7 @@ coherd [init] [-s|--simple] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--ag
 - 横屏（默认）：reviewer 左上 / executor 右上 / coordinator 下全宽
 - 竖屏：`-p` / `--portrait` 触发 — coordinator 上 / reviewer 中 / executor 下
 - tabs：`-t` / `--tabs` 触发 — 每角色独立 tab（1 coord / 2 rev / 3 exec），另备 4-libero / 5-watcher 自由 tab 供手动加载
-- 多执行者：`-e N`（N≥2，上限 8）触发 — 强制 tabs 布局（1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero）
+- 多执行者：`-e N`（N≥2，上限 8）触发 — 强制 tabs 布局（1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero / N+4 watcher）
 - simple（`-s`）恒两个 tab：1 led / 2 dev（无需 `-t`）
 - agent 命名：`-e 1`（或默认）为 `${ws}-coordinator` / `${ws}-executor` / `${ws}-reviewer`；`-e N`（N≥2）时执行者带序号 `${ws}-executor-<n>`（n = 1..N），coordinator / reviewer 名不变
 - 消息标记：agent 间 `coherd feedback` / `coherd notify` 由 CLI 注入 `[<role>|feedback]:` / `[<role>|notify]:` 前缀；多执行者时带实例序号，如 `[executor#2|notify]:`（接收端只匹配 role，序号仅供展示）
