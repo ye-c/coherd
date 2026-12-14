@@ -12,6 +12,7 @@ from pathlib import Path
 
 import typer
 
+from . import compact as _compact
 from . import diff as _diff
 from . import push as _push
 from . import tracker as T
@@ -163,6 +164,44 @@ def notify(
                 err=True,
             )
             raise typer.Exit(code=1)
+
+
+@app.command(name="compact")
+def compact_cmd(
+    peer_agent: str = typer.Argument(
+        ..., help="对端 herdr agent 全名，如 w2p-executor（必填，不猜）"
+    ),
+    focus: str = typer.Option(
+        None, "--focus", help="摘要聚焦提示（缺省用内置提示）；只影响摘要保留什么，不产生后续动作"
+    ),
+    settle: float = typer.Option(
+        0.0, "--settle", help="两次投递之间的等待秒数（缺省 0 不等）"
+    ),
+) -> None:
+    """会话治理：先发 `/compact`，压缩后再发一条契约重载消息（两条独立投递）。
+
+    `/compact <文本>` 的文本只是摘要聚焦提示，不会让对端压缩后去读契约（pi docs/compaction.md），
+    故必须拆成两条。封装在 CLI 内，peer 通信通道仍唯一（CONTRACT §2），无需契约开直调 herdr 的口子。
+    属 §12 一次性运维动作：不产生工作区 diff。
+    """
+    known = _push.known_peers()
+    ws = _push.ws_from_env()
+    if known and ws and peer_agent.startswith(f"{ws}-") and peer_agent not in known:
+        _fatal(
+            f"未知 peer agent: {peer_agent!r}（不在 herdr agent list 中）"
+            " — 用 `herdr agent list` 查全名，本次未投递"
+        )
+    r = _compact.run(peer_agent, focus=focus, settle=settle)
+    if r["ok"]:
+        typer.echo(f"[compact] 已投递 {peer_agent}：/compact + 契约重载两条")
+    else:
+        # 第一条失败即中止（第二条未发），文案须区分「未发」与「发了但失败」，否则误导排查
+        if not r["accepted_compact"]:
+            msg = "[compact] /compact 未投递（对端多半不在 herdr 托管中，第二条契约重载未发）"
+        else:
+            msg = "[compact] /compact 已投递但契约重载失败（对端压缩后可能未重读契约，需人工补救）"
+        typer.echo(f"{msg} — {peer_agent}；先用 `herdr agent list` 核对全名", err=True)
+        raise typer.Exit(code=1)
 
 
 @task_app.command()

@@ -41,6 +41,18 @@
 - 交审附 `git diff` 范围，reviewer 只读变更行。
 - 长任务串轮换 session，防上下文膨胀。
 
+### 4.1 会话治理（§9 ②b 落地）
+
+三个判据同时满足才做（本回合已长 / 下任务无状态依赖 / 对端无在途任务），不确定即跳过：
+
+```bash
+coherd compact <peer>
+```
+
+- **为什么必须两条消息**：pi 的 `/compact [instructions]` 中 instructions 只**聚焦摘要内容**，不是压缩后的后续指令（pi `docs/compaction.md`）。故 `/compact 重载契约` 只会在摘要里留下「契约」字样，**不会**让对端压缩完去读契约文件。`coherd compact` 内部拆为两条独立投递：先 `/compact`，压缩后再发一条普通消息让其重读 `~/.config/coherd/CONTRACT.md` 与本角色 `.md`。
+- **为什么不直调 herdr**：peer 通信唯一合法通道是 `coherd feedback` / `coherd notify`（CONTRACT §2）。把 `/compact` 封在 CLI 里，通道仍唯一，无需为会话治理在契约里开一个直调 `herdr agent prompt` 的口子。
+- **不会自动发生**：本动作靠 coordinator 回合触发。事件驱动无人值守时（交付后无新回合）**不会触发**，效果仅成立于有交互的长跑会话。
+
 ## 5. 优先级（投资分派质量优先）
 
 ```text
