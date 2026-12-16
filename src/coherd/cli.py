@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +15,7 @@ from pathlib import Path
 import typer
 
 from . import compact as _compact
+from . import context as _context
 from . import diff as _diff
 from . import push as _push
 from . import tracker as T
@@ -394,6 +397,31 @@ def status(
     except (FileNotFoundError, ValueError) as e:
         _fatal(str(e))
     typer.echo(f"{task_id} -> {new_status}")
+
+
+@app.command(name="status")
+def status_cmd() -> None:
+    """各 peer 状态快照（JSON 行：name / status / cwd / agent / context_pct / pane_id）。
+
+    context_pct = 上次模型请求上下文 / 模型窗口 × 100（1 位小数），缺数据给 null；
+    是上一回合结束时的读数，非此刻实时值。仅按需快照，禁用于轮询探活。
+    """
+    agents: list[dict] = []
+    try:
+        out = subprocess.run(
+            ["herdr", "agent", "list"], capture_output=True, text=True, timeout=10
+        )
+        if out.returncode == 0:
+            data = json.loads(out.stdout or "{}")
+            agents = ((data.get("result") or {}).get("agents")) or []
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    for row in _context.status_rows(agents):
+        typer.echo(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+    typer.echo(
+        "coherd: 警告: 该命令不可用于轮询，违反契约（进度查询请用 coherd task list）",
+        err=True,
+    )
 
 
 @app.command(name="diff")

@@ -183,7 +183,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 | CLI 命令 | 文件操作 | 数据含义 |
 | ------ | ------ | ------ |
-| `coherd status` | 调 `herdr agent list` 提取各槽位简要字段（name / agent_status / cwd） | 只读集群槽位状态（禁用于轮询探活） |
+| `coherd status` | 调 `herdr agent list` 提取各槽位简要字段（name / status / cwd / agent / context_pct：上次请求上下文 ÷ 模型窗口 × 100，带 % 字符串，缺数据给 null；非此刻实时值 / pane_id） | 只读集群槽位状态（禁用于轮询探活） |
 | `coherd task new` | 建 session 目录平铺 sessions/<ws>-*/<id>.task.md（id = <ws>-<YYYYMMDDHHMMSS>-<NN>，同秒多票递增序号，01–99，耗尽即失败；无 session 目录自建 <ws>-<本地ts>-<pid>，查重防注入） | 创建任务记录 |
 | `coherd task list` | 列 sessions/<ws>-*/<id>.task.md 摘要（glob session 平铺；--ws / --status 读 frontmatter 过滤；**缺省作用域 = 当前 ws**，`--all` 跨 ws；**缺省视图折叠 done 为一行计数**，归档走 `--status done`；**结构性非法**（frontmatter 损坏 / id 与文件名不符）跳过，**字段不合规**（缺必填）仍列出，两类均**聚合成一行告警**） | 只读枚举 |
 | `coherd task show <ID>` | 打印 sessions/<session>/<id>.task.md 完整 tracker（frontmatter + body） | 只读查看 |
@@ -223,7 +223,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 - **① 通信精简**：结论结构化——`approve: <理由要点>` / `revise: <问题清单逐条>`；agent 间消息用要点式，避免叙述铺陈。executor 交审消息**正文 ≤ 400 字**（不含 DoD 逐条勾选清单——每条一行 `✓/✗` 不展开）。必含：`交审 <任务名>` + DoD 逐条 ✓/✗ + 产物绝对路径 + `git diff` 范围 + 关键取舍**一句**。超出 400 字的内容**必须落文件**，消息只送路径指针。**合并 N 票时按票计：每票 ≤400 字，合并消息总上限 = 400 × N**（DoD 勾选清单同样不计入）；reviewer 批量审汇总消息同理：每票一行，按票计。
 - **② 输入端控制**（token 大头）：消息引用路径不贴大文件正文；交审附 `git diff` 范围，reviewer 只读变更行；长任务串轮换 session，防上下文膨胀。**文件交互降 token**：结论/产物落文件，feedback/notify 只送路径指针，peer 按需读，避免整段折入消息。
-- **②b 会话治理交接点**：长链任务在每个**闭环交付边界**（由你判定，例如 PR 已合并、决策已归档、批次交付完成）评估是否需治理 peer 上下文。判据三条**同时满足**才做：① 本回合累积已长（自身上下文明显膨胀）② 接下来任务与刚完成的**无状态依赖** ③ 对端当前无在途任务。不确定即跳过。
+- **②b 会话治理交接点**：长链任务在每个**闭环交付边界**（由你判定，例如 PR 已合并、决策已归档、批次交付完成）评估是否需治理 peer 上下文。判据三条**同时满足**才做：① 本回合累积已长（自身上下文明显膨胀；对端读数看 `coherd status` 的 `context_pct`）② 接下来任务与刚完成的**无状态依赖** ③ 对端当前无在途任务。不确定即跳过。
 
   执行：`coherd compact <peer>`（内部先投 `/compact`，压缩后再投一条契约重载，两条独立消息——`/compact <文本>` 的文本只是摘要聚焦提示，不会让对端压缩后去读契约）。压缩后须确保对端重读契约正文再接手。压缩不是交付动作，**不得借机唤醒闲置角色或补发完工知会**。
 
