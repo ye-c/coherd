@@ -44,7 +44,7 @@ cp roles/CONTRACT-simple.md roles/led.md roles/dev.md ~/.config/coherd/   # 双�
 mkdir -p ~/.config/coherd/templates                                     # spec/plan 骨架
 cp -R roles/templates/. ~/.config/coherd/templates/                     # 同 spec/plan 骨架
 # 一键版:
-./install.sh                                # 拷贝+备份+依赖提示
+./install.sh                                # 拷贝+备份+依赖提示（并安装 pi 自动治理扩展）
 ```
 
 > 模板那两行：源路径尾缀 `/.` 保证不嵌套——目标已存在时连跑两次仍单层（`cp -R roles/templates <已有目录>/` 会嵌成 `templates/templates/`）。`./install.sh` 的做法不同：先把旧目录 `mv` 成 `.bak` 再整目录拷，目标不存在故不嵌层（见 install.sh 注释）。
@@ -153,6 +153,14 @@ coherd notify   <peer_agent> "<正文>"   # 单向知会：无需回执（ack / 
 - **工具白名单**：coordinator 只读/检索，executor 完整编辑，reviewer 只读审查；任务级边界与白名单取交集。
 - **规模缩放**：低风险小任务可省掉审查环节，高风险任务必走全链路。
 - **共享面与并行判定**：多执行者并行时，`N≥2` 一律产 plan（不得按轻任务跳步）+ 方案必抛预审，扇出前冻结共享面；判据与三动作见 `CONTRACT.md` §3（此处只给指针，不复述条款）。
+
+## 自动上下文治理
+
+长程任务默认由 **L1 进程内自治理**（`extensions/coherd-governance.ts`，pi 扩展）在安全边界按阈值自动压缩角色自己的上下文并主动重读契约（含协调者自身）；**L2 外部兜底** `coherd compact <peer>` 保留给用户手动 / 无扩展能力的运行时 / 应急（命令层强制空闲判据与冷却，`--force` 仅用户显式触发）。
+
+- 安装：`./install.sh` 幂等安装扩展到 `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/coherd-governance.ts`（已有文件内容不同先备份 `.bak`）；卸载直接删该文件。
+- 数值、配置键（`~/.config/coherd/governance.json`）、停用/调参、卡住/回顶/熔断判据、状态与审计路径、开箱退化与双重重载说明见 [`docs/governance.md`](docs/governance.md)（唯一定义处）。
+- 非 pi / 未装扩展的会话退化为仅 L2 + L0；契约条款见 `CONTRACT.md` §9 ②b。
 
 ## 安全
 

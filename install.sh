@@ -107,6 +107,34 @@ else
   info "无 skills/, 跳过 skill 安装"
 fi
 
+# ── 安装进程内自动治理扩展 (extensions/coherd-governance.ts → pi agent 扩展目录) ──
+#   目标目录默认遵循 PI_CODING_AGENT_DIR (未设时 $HOME/.pi/agent); 行为/数值见 docs/governance.md
+#   幂等: 目标已有非符号链接文件且内容不同 → 先备份 .bak (覆盖式只留一份) 再覆盖;
+#   内容相同跳过(不留垃圾备份); 符号链接 → 替换为实文件
+EXT_SRC="$HERE/extensions/coherd-governance.ts"
+if [ -f "$EXT_SRC" ]; then
+  EXT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
+  mkdir -p "$EXT_DIR"
+  EXT_DST="$EXT_DIR/coherd-governance.ts"
+  if [ -L "$EXT_DST" ]; then
+    rm -f "$EXT_DST"
+  elif [ -e "$EXT_DST" ] && ! cmp -s "$EXT_SRC" "$EXT_DST"; then
+    rm -f "$EXT_DST.bak" # 覆盖式: 只保留最新一份, 不堆积时间戳备份
+    cp "$EXT_DST" "$EXT_DST.bak"
+    info "已备份原有 $EXT_DST → coherd-governance.ts.bak"
+  fi
+  if ! cmp -s "$EXT_SRC" "$EXT_DST" 2>/dev/null; then
+    cp "$EXT_SRC" "$EXT_DST"
+    info "已安装扩展 $EXT_DST"
+  else
+    info "扩展已是最新: $EXT_DST"
+  fi
+  unset EXT_DIR EXT_DST
+else
+  info "无 extensions/coherd-governance.ts, 跳过扩展安装"
+fi
+unset EXT_SRC
+
 # ── 下一步 ──
 cat <<'EOF'
 

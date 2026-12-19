@@ -180,12 +180,18 @@ def compact_cmd(
     settle: float = typer.Option(
         0.0, "--settle", help="两次投递之间的等待秒数（缺省 0 不等）"
     ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="显式用户触发：越过空闲判据与冷却检查（仅用户显式使用，agent 不得代为添加）",
+    ),
 ) -> None:
-    """会话治理：先发 `/compact`，压缩后再发一条契约重载消息（两条独立投递）。
+    """会话治理 L2 外部兜底：先发 `/compact`，压缩后再发一条契约重载消息（两条独立投递）。
 
     `/compact <文本>` 的文本只是摘要聚焦提示，不会让对端压缩后去读契约（pi docs/compaction.md），
     故必须拆成两条。封装在 CLI 内，peer 通信通道仍唯一（CONTRACT §2），无需契约开直调 herdr 的口子。
-    属 §12 一次性运维动作：不产生工作区 diff。
+    默认强制空闲判据（全局任务进度列表无 pending/active）与同 peer 冷却（定义处 docs/governance.md），
+    `--force` 仅用户显式触发可越过。属 §12 一次性运维动作：不产生工作区 diff。
     """
     known = _push.known_peers()
     ws = _push.ws_from_env()
@@ -194,8 +200,12 @@ def compact_cmd(
             f"未知 peer agent: {peer_agent!r}（不在 herdr agent list 中）"
             " — 用 `herdr agent list` 查全名，本次未投递"
         )
+    reason = _compact.check_allowed(peer_agent, force=force)
+    if reason:
+        _fatal(f"[compact] 拒绝：{reason}")
     r = _compact.run(peer_agent, focus=focus, settle=settle)
     if r["ok"]:
+        _compact.record_compact(peer_agent)
         typer.echo(f"[compact] 已投递 {peer_agent}：/compact + 契约重载两条")
     else:
         # 第一条失败即中止（第二条未发），文案须区分「未发」与「发了但失败」，否则误导排查

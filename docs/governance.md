@@ -1,0 +1,144 @@
+# 会话治理参考（自动上下文治理，定义处）
+
+> 本文件是自动上下文治理的**单一权威定义处**：默认数值、阈值分档、滞回、卡住判据、回顶/熔断、
+> 焦点模板、重载文本、配置键、状态/审计路径、启停、退化与双重重载说明**只在本文给出**；
+> `roles/CONTRACT.md` §9 ②b 与 `roles/coordinator.md`「会话治理」只引用不复述数值。
+> 实现：`extensions/coherd-governance.ts`（L1 进程内自治理）+ `coherd compact`（L2 外部兜底）。
+> 规格/验收标准里出现的 `3` / `N` 等为初始建议起点，**权威默认值以本文件为准**。
+
+## 1. 分层模型
+
+| 层 | 名称 | 动作 | 触发者 |
+| --- | --- | --- | --- |
+| L0 | 输入端预防 | 路径式交审、通信精简（见 `docs/token-control.md`） | 现有契约条款 |
+| L1 | 进程内自治理（**主路径**） | coherd 角色进程在安全边界按阈值自动压缩自己 + 主动重读契约 | 扩展自身（`turn_end` / `agent_settled`） |
+| L2 | 外部兜底 | `coherd compact <peer>` 手动压缩（用户手动 / 无扩展能力的运行时 / 应急） | 用户或 coordinator |
+| L3 | 熔断与审计 | 冷却、回顶熔断、每会话上限、失败记录、审计落盘 | L1 / L2 |
+
+自动压缩属**机械维护动作**：不是任务分派、不产生审查结论、不改变任务状态、不代替角色决策。
+L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己发起外部治理动作）。
+
+## 2. 激活判据（L1）
+
+进程内自治理只在「当前会话确为 coherd 角色」时激活，与 `src/coherd/push.py` 角色派生一致：
+
+1. 显式角色源：`COHERD_ROLE`，其次 `HERDR_AGENT_NAME`；
+2. 否则按当前 pane 查 agent 名：`HERDR_PANE_ID` + `HERDR_SOCKET_PATH` 调 herdr `agent.list`（同 `push.py` 末级 fallback）；
+3. 角色解析：去 `<ws>-` 前缀（`HERDR_WORKSPACE_ID` 小写）→ `<role>[-<n>]` → `role ∈ {coordinator, executor, reviewer, libero, watcher, led, dev}`。
+
+非 coherd 会话、无法确定角色（无 env / 无 socket / socket 查询失败）→ **不激活**：不压缩、不注入重载消息、不写状态。
+未加载 watcher 等角色契约的外部会话即使名字巧合也不激活。
+
+## 3. 默认参数（唯一定义处）
+
+| 参数 | 配置键 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| 总开关 | `enabled` | `true` | `false` = 用户停用，一律不自动压、不软提示 |
+| 软提示档 | `softPercent` | `40` | 占比 ≥ 该值只**记录审计**，不压缩 |
+| 自动档（大窗口） | `autoPercent` | `60` | 窗口 > `smallWindowMaxTokens` 时使用 |
+| 自动档（小窗口） | `autoPercentSmallWindow` | `55` | 窗口 ≤ `smallWindowMaxTokens` 时使用（小窗口更早） |
+| 小窗口上限 | `smallWindowMaxTokens` | `128000` | 分档边界（token） |
+| 绝对下限 | `minTokens` | `35000` | **仅自动档**要求 `tokens ≥ minTokens`；硬底档不看下限 |
+| 硬底档 | `backstopPercent` | `75` | 占比 ≥ 该值 → 下一安全边界**保命压缩**（越过滞回、绝对下限与冷却） |
+| 滞回带 | `hysteresisMargin` | `5` | 触发后百分比须回落到 `阈值 − 5` 个百分点以下才重新武装 |
+| 自动压缩冷却 | `cooldownMinutes` | `30` | 同进程两次自动压缩的最小间隔（分钟） |
+| 连续回顶熔断 | `maxBackToBack` | `3` | 连续该次数「压缩后新读数仍 ≥ 自动阈值」→ 熔断停机 |
+| 每会话上限 | `maxPerSession` | `10` | 单会话自动压缩总次数上限 |
+| 卡住阈值 | `stuckTurns` | `3` | 连续该次数回合边界无成功工具调用/无新增事实 → 判卡住 |
+| 外部兜底冷却 | `compactCooldownMinutes` | `30` | `coherd compact` 同 peer 重复调用冷却（分钟） |
+
+**阈值判定规则（确定性）：**
+
+- 读数来自运行时上下文占用（`percent` / `tokens` / 窗口大小）；`percent` 或 `tokens` 缺失（null）→ 本轮不判。
+- 自动档阈值 = 窗口 ≤ `smallWindowMaxTokens` ? `autoPercentSmallWindow` : `autoPercent`。
+- 档位优先级：`backstopPercent` 达线 → 硬底档（**越过滞回、绝对下限与冷却**，仍受熔断与每会话上限约束）；
+  否则达自动档阈值且 `tokens ≥ minTokens` 且已武装 → 自动档；否则达 `softPercent` 且软档已武装 → 软提示档（只记录）。
+- **滞回**：自动档/软提示档各有一个武装位；触发即解除武装，百分比回落到 `对应阈值 − hysteresisMargin` 以下才重新武装（阈值附近不抖动）。
+- **用户停用**（`enabled: false`）→ 一律不压、不软提示（只写一条停用审计可选，不触发动作）。
+
+## 4. 安全边界门与卡住判据
+
+**安全边界（只在以下边界评估/压缩）：**
+
+1. 回合最终空闲（`agent_settled`，`ctx.isIdle()` 为真且无排队续跑）；
+2. 工具链收束后的回合边界（无待执行工具调用、无排队续跑：`ctx.isIdle() && !ctx.hasPendingMessages()`）；
+3. 任务边界（交审、回流、收到结论之后）——自然落在上述空闲边界上。
+
+**不压**：进行中回合、工具链中段、有排队消息/续跑（`ctx.hasPendingMessages()`）、有在途任务。
+
+**卡住判据（定义处）：**
+
+- 每到一个 `turn_end` 回合边界计一次：**有进展** = 该回合 `toolResults` 非空且至少一条非 error 结果（成功工具调用 / 新增事实）；
+- 连续 `stuckTurns`（默认 3）次**无进展** → 判卡住：**不压缩**，一次性上报阻塞（`hasUI` 时 `ui.notify` 警告 + 审计记录 `stuck`；此后不重复上报）；
+- 任意一次有进展 → 计数清零、上报标志复位；阈值 `stuckTurns - 1` 次不判卡住；
+- 自上次压缩后无进展不压（不拿摘要掩盖卡死）——由上述 stuck 判据覆盖：连续无进展即判卡住、不压（含硬底档）。
+- **实现边界说明**：当前扩展以 `agent_settled` 为主评估点（真实宿主 `turn_end` 时 `ctx.isIdle()` 为 false，turn_end 分支仅在宿主报 idle 时机会式评估；turn_end 仍负责进展记账）；「无工具调用的纯文本回合」也计为无进展，连续 `stuckTurns` 个纯问答/汇报回合会被判卡住并上报（已知边界；有新进展后计数清零）。
+
+## 5. 冷却、回顶熔断与上限
+
+- **冷却**：同一进程两次自动压缩之间须间隔 `cooldownMinutes`；冷却内达阈值不压（不写压缩动作，可记一条 `cooldown_skip` 审计）。
+- **回顶判据（只用新读数）**：压缩完成后设置「等待新读数」；**第一次新请求产生的读数**（压缩完成后的下一个 `turn_end` 的占用读数）仍 ≥ 自动档阈值 → 记一次回顶，`backToBack += 1`；新读数低于阈值 → `backToBack = 0`。
+  **压缩完成事件当时的旧读数（上次请求用量）不得计数**——压缩后到下一次请求前读数不会更新（读数滞后）。
+- **熔断**：`backToBack ≥ maxBackToBack`（默认连续 3 次回顶）→ `breakerOpen = true`：停止一切自动压缩（含硬底档），并**一次性通知用户**（`hasUI` → `ui.notify` 错误级；无 UI → 审计记录即可见通道）；只发用户、不发 peer、不广播、不产生 standby。
+- **每会话上限**：`autoCount ≥ maxPerSession` → 不再自动压缩（记 `cap_skip`）。
+- **压缩失败/异常**：`session_compact_failed` → 审计记录（含 `errorMessage`）+ 一次性通知用户（`hasUI` → `ui.notify`；无 UI → 审计路径）；不自动重试。
+
+## 6. 焦点模板与契约重读（定义处）
+
+**角色焦点指令**（传给 `ctx.compact({ customInstructions })`）：
+
+```text
+保留：角色身份与契约指针（~/.config/coherd/CONTRACT.md 与本角色 <role>.md）；在途任务/规格/方案/记录/结论文件指针；
+未闭环 DoD、阻塞与待裁决事项；下一步动作。
+丢弃：逐轮审查长文、大工具输出与日志、已闭环细节。
+```
+
+**契约重读文本（任何来源的压缩完成后主动触发一次轻量回合）：**
+
+```text
+会话治理重载（不是任务分派）：请重读 ~/.config/coherd/CONTRACT.md 与你自己角色的 ~/.config/coherd/<role>.md 正文，
+恢复角色身份与条款记忆；重读完成后即结束本回合待机。本消息不要求上线确认或回执。
+```
+
+- 触发方式（`session_compact` 回调内，**立即主动触发**，不等外部第二条消息、不等下次任务唤醒）：
+  - `event.willRetry === true`（溢出恢复重试）→ `pi.sendUserMessage(RELOAD_TEXT, { deliverAs: "followUp" })`，排在重试之后；
+  - 否则空闲时 `pi.sendUserMessage(RELOAD_TEXT)` 立即触发；流式时 `{ deliverAs: "followUp" }`。
+- 重读文本**不含上线确认/回执要求**（与启动握手分离）；压缩失败不触发重读。
+- 任何来源（自动 `threshold` / 手动 `manual` / 溢出 `overflow`）的压缩完成都触发重读。
+- 若压缩伴随溢出重试，重读排在重试之后，不打断重试。
+
+## 7. 配置、状态与审计路径
+
+- 配置目录根：`${COHERD_CONFIG_HOME:-$HOME/.config/coherd}`。
+- 配置文件：`<配置根>/governance.json`（可选，缺省用 §3 默认值；只写要覆盖的键）。**配置解析失败**（非法 JSON/类型错误）→ 自动压缩停止（按停用处理）并一次性通知用户（`ui.notify` + 审计 `config_error`）。
+- 状态文件：`<配置根>/governance/state.json`（每会话：冷却时间、自动压缩次数、回顶计数、熔断状态、卡住计数、通知标志）。
+- 审计文件：`<配置根>/governance/audit.jsonl`（单行 JSON：`ts` / `session` / `role` / `event`（soft/compact_request/compact_complete/compact_failed/back_to_back/breaker/stuck/cooldown_skip/cap_skip/config_error 等）/`detail`）；**不含秘密**（不写消息正文、不写 API key）。
+- 外部兜底冷却记录：`<配置根>/governance/compact-state.json`（`{ "<peer>": {"last_compact_at": <epoch 秒>} }`）。
+- 以上全部写**配置目录**（不落业务仓库）；写入失败不阻塞主流程（以 best-effort 处理，不抛到角色回合里）。
+- **无 UI 可见通道**：`ctx.hasUI` 为假时，用户可见通道 = 上述审计文件路径（扩展在回合内也可用一行提示文本带出该路径）。
+
+## 8. 外部兜底（L2）语义与强制
+
+命令：`coherd compact <peer> [--focus <文本>] [--settle <秒>] [--force]`。
+
+- **空闲判据（写死，命令层强制）**：全局任务进度列表（全部 session 的 `*.task.md`）**无 `pending` / `active`** → 允许；仍有在途且有任一条 `pending`/`active` → 拒绝并提示。调用方显式声明为**用户触发**（`--force`）→ 越过该检查。
+- **冷却/幂等（命令层强制）**：同 peer 最近一次成功压缩时间落在 `compactCooldownMinutes` 窗口内 → 拒绝并提示（`--force` 可越过）。`--force` 仅用户显式触发使用，agent 不得代为添加。
+- `ok`（两条均 accepted）时写入冷却记录；写失败不阻塞已成功的压缩；`ok=False` 不写记录。
+- 不得用状态读数轮询等空闲（轮询禁令）；不得读审计日志/进程列表做探活；需等待边界只允许宿主等待空闲原语或用户直接触发。
+- **重载消息不含上线确认/回执要求**（与启动握手分离）；两条投递顺序不变：先 `/compact <聚焦提示>`，再契约重读消息。
+- 任务闭环时 coordinator 应把对应 tracker `--set done`，否则全局在途记录会让兜底长期被拒（只能用户 `--force` 越过）——这是记录态判据的已知耦合与例外。
+
+## 9. 启用 / 停用 / 调参 / 安装 / 卸载
+
+- **启用**：安装扩展（默认位置见下）且当前会话为 coherd 角色即自动激活；`coherd compact` 始终可用作兜底。
+- **停用**：`governance.json` 写 `{"enabled": false}`（L1 停，L2 兜底仍可用）；卸载扩展见下。
+- **调参**：在 `governance.json` 覆盖 §3 任一配置键，值类型与默认值一致。
+- **安装（install.sh 幂等）**：`extensions/coherd-governance.ts` → `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/coherd-governance.ts`；目标已有非符号链接文件且内容不同先备份为 `.bak`（覆盖式只留一份）再覆盖；内容相同跳过（不留垃圾备份）；符号链接则替换为实文件。
+- **卸载**：删 `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/coherd-governance.ts`（必要时 `/reload` pi 使其卸载）；可选删 `<配置根>/governance/` 与 `governance.json`。
+
+## 10. 退化路径与双重重载
+
+- **非 pi / 未安装扩展 / 未激活**：不获得自动自治理，退化到 L2（用户或 coordinator 手动 `coherd compact`）+ L0。外部兜底不得用轮询探测空闲。
+- **双重重载冗余（D9）**：pi 启用扩展时，外部 `coherd compact` 会先让对端压缩，压缩完成事件触发扩展重读；随后命令的第二条兜底重载也到达 → 可能重读两次。**接受**（冗余但无害，最多多一次重读）；不做跨进程去重。
+- **watcher**：watcher 角色不执行任何治理动作；其进程若启用自动自治理扩展，属运行时机制而非 watcher 角色动作（见 `roles/watcher.md`）。
+- **读数滞后**：上下文占用读数是上一次请求的用量，压缩后到下一次请求前不会更新；不得用它验证「刚压完降没降」——压缩是否成功看压缩完成事件，回顶只看压缩后新请求产生的读数。

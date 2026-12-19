@@ -42,6 +42,10 @@ class ContractClauseTest(unittest.TestCase):
         """§12 白名单必须显式含 coherd compact，否则与 §2 通道垄断冲突。"""
         self.assertIn("coherd compact", _read_rel("roles", "CONTRACT.md"))
 
+    def test_reload_msg_drops_standby_requirement(self):
+        """会话治理重载与启动握手分离：RELOAD_MSG 不再要求上报 standby。"""
+        self.assertNotIn("standby", C.RELOAD_MSG)
+
 
 class CoordinatorDetailTest(unittest.TestCase):
     """coordinator.md：执行细节在，且通道唯一（不放开 herdr 直调）。"""
