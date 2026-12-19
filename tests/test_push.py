@@ -586,6 +586,55 @@ class SimplePeerDefaultTest(EnvMixin, unittest.TestCase):
         self.assertFalse(path.exists())
 
 
+class WatcherRoleTest(EnvMixin, unittest.TestCase):
+    """watcher 为合法协作角色（AC4/AC15）：标记注入 + 角色派生 + 省略 peer 报错不猜对端。"""
+
+    def _sent(self, role: str, peer_agent: str | None, msg_type: str):
+        sent: list[tuple[str, str]] = []
+        path, cleanup = _tmp_log()
+        self.addCleanup(cleanup)
+        r = P.run(
+            peer_agent,
+            "m",
+            ws="w9",
+            role=role,
+            log_path=path,
+            sender=lambda p, m: sent.append((p, m)) or True,
+            peer_list_fn=lambda: None,
+            msg_type=msg_type,
+        )
+        return r, sent
+
+    def test_watcher_notify_marker_injected(self):
+        r, sent = self._sent("w9-watcher", "w9-coordinator", "notify")
+        self.assertEqual([("w9-coordinator", "[watcher|notify]: m")], sent)
+        self.assertEqual(r["from"], "watcher")
+
+    def test_watcher_feedback_marker_injected(self):
+        r, sent = self._sent("w9-watcher", "w9-coordinator", "feedback")
+        self.assertEqual([("w9-coordinator", "[watcher|feedback]: m")], sent)
+        self.assertEqual(r["from"], "watcher")
+
+    def test_watcher_role_derived_from_agent_name(self):
+        self.assertEqual(P.derive_role("w9-watcher", "w9"), "watcher")
+
+    def test_watcher_without_peer_raises_no_guess(self):
+        path, cleanup = _tmp_log()
+        self.addCleanup(cleanup)
+        with self.assertRaises(ValueError) as ctx:
+            P.run(
+                None,
+                "m",
+                ws="w9",
+                role="watcher",
+                log_path=path,
+                sender=_delivered,
+                peer_list_fn=lambda: None,
+            )
+        self.assertIn("缺 peer", str(ctx.exception))
+        self.assertFalse(path.exists())
+
+
 class MultiInstanceTest(EnvMixin, unittest.TestCase):
     def test_ac7_multi_instance_full_delivery(self):
         path, cleanup = _tmp_log()

@@ -24,6 +24,7 @@ ROLE_DOCS = (
     "dev.md",
     "led.md",
     "libero.md",
+    "watcher.md",
 )
 # 三份角色执行文档（AC3 覆盖面）
 PER_ROLE_DOCS = ("coordinator.md", "executor.md", "reviewer.md")

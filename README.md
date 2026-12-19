@@ -17,6 +17,7 @@ coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活
 - **coordinator**（协调者）：接收你的意图，拆成带验收标准的任务。
 - **executor**（执行者）：实现任务，产出可验证结果。
 - **reviewer**（审查者）：跑验证 + 五查（门禁 → 越界 → 忠实度 → 正确性、安全与可维护性），给 `approve` 或 `revise`。
+- **watcher**（只读观察者，手动加载）：只读观察仓库与集群，维护按仓库持久化的 watch-list（`~/.config/coherd/watch/`），向用户汇报或提醒协调者；不改代码、不裁决、不接分派/审查。契约见 `roles/watcher.md`。
 - **revise 上限 3 轮**，仍不通过则由 coordinator 仲裁（改判/拆任务/终止）。
 - 三角色是**槽位**：具体 agent CLI 可配置，不绑定任何特定实现（见 docs/configuration.md）。
 
@@ -38,7 +39,7 @@ coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活
 # 手动安装（install.sh 亦可用）
 cp bin/coherd ~/.local/bin/                 # 或 /usr/local/bin，确保在 PATH
 mkdir -p ~/.config/coherd
-cp roles/CONTRACT.md roles/coordinator.md roles/executor.md roles/reviewer.md roles/libero.md ~/.config/coherd/
+cp roles/CONTRACT.md roles/coordinator.md roles/executor.md roles/reviewer.md roles/libero.md roles/watcher.md ~/.config/coherd/
 cp roles/CONTRACT-simple.md roles/led.md roles/dev.md ~/.config/coherd/   # 双角色简易模式 (-s)
 mkdir -p ~/.config/coherd/templates                                     # spec/plan 骨架
 cp -R roles/templates/. ~/.config/coherd/templates/                     # 同 spec/plan 骨架
@@ -145,7 +146,7 @@ coherd notify   <peer_agent> "<正文>"   # 单向知会：无需回执（ack / 
 
 ## 三 agent 协作契约
 
-完整契约见 `roles/CONTRACT.md`（公共，安装到 `~/.config/coherd/CONTRACT.md`）+ 四份 per-role（`roles/{coordinator,executor,reviewer,libero}.md`），要点：
+完整契约见 `roles/CONTRACT.md`（公共，安装到 `~/.config/coherd/CONTRACT.md`）+ 四份 per-role（`roles/{coordinator,executor,reviewer,libero}.md`）+ 辅助角色 `roles/watcher.md`（手动加载的只读观察者，watch-list 数值与仓库标识规则唯一定义处），要点：
 
 - **分派契约**：coordinator→executor 每条任务必带 4 字段——objective / DoD 验收标准 / 输出格式 / 工具边界。字段缺了先补，模糊不干活。
 - **审查循环**：reviewer 每次必做五查——门禁（任务携带的单行验证命令）→ 改动面越界（对照方案白名单）→ 规格忠实度 → 正确性 → 安全性与可维护性；给双向结论，revise 上限 3 轮。

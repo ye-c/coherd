@@ -35,6 +35,13 @@
 | executor | 执行者 | 实现 coordinator 分派的任务，产出可验证结果；阻塞时向 coordinator 上报 |
 | reviewer | 审查者 | 按固定顺序五查 executor 的产出（门禁 → 越界 → 忠实度 → 正确性、安全与可维护性）并跑验证；可与 coordinator 讨论 |
 
+**辅助角色**（非槽位，手动加载，不被启动器拉起、不进主循环）：
+
+| 角色 | 职责 | 定义处 |
+| ------ | ------ | ------ |
+| libero | 承接用户旁路/辅助需求，不进主循环，被动响应 | `libero.md`（coordinator 侧管理视角见 coordinator.md §8） |
+| watcher | 手动加载的只读观察者：观察仓库与集群，维护按仓库持久化的 watch-list，向用户汇报或提醒协调者；不写码、不裁决、不接分派/审查、无 standby 握手 | `watcher.md`（数值与 watch-list 规则唯一权威定义处） |
+
 ## 2. 通信协议
 
 - 有来有往: 收到 peer 消息（带 `[<role>|<type>]:` 标记）即判断回执义务——`[feedback]` 期待回执必回、`[notify]` 单向不回；回复走 `coherd feedback`/`coherd notify`（按环节映射表 §7 D10 选命令），非 pane 内自答; pane 内答了不走 wrapper = 未完成。问询/讨论型消息同样触发, 调查中可回状态级（"收到, 调查中"）, 不必等结论齐。回复义务按任务闭环计, 不按消息条数计; 同一任务重发或纯 ack 不产生新义务。**作用域: 任务交互过程（分派→执行→交审→结论回流）; 启动 standby 握手不在内（见 §7）。**
@@ -47,6 +54,7 @@
 - 用户可能用自定义昵称称呼各 agent; 遇未定义别名按上下文推断或询问, 不假设亦不硬编码映射。
 - 每个集群的 herdr agent 名是 `${WS_SLUG}-<role>`（workspace 短号小写，如 `w1p-coordinator`；多实例命名为 `${WS_SLUG}-<role>-<n>`，n ≥ 1，n=1 可省），非裸单词；各角色从自身 agent 名前缀（`${WS_SLUG}-`）派生 peer 名互寻址，用完整名。display（如 `executor#2`）仅供展示与标记装饰，非 canonical 标识。
 - 每个 pane 自动注入 `HERDR_WORKSPACE_ID` / `HERDR_TAB_ID` / `HERDR_PANE_ID`。
+- **watcher 标记**：`watcher` 为合法注入角色（`[watcher|feedback]:` / `[watcher|notify]:`）；出站提醒须显式全名 peer、不猜对端，行为边界见 `watcher.md`。
 - **汇报义务（命令选择唯一权威见 §7 D10）**：交审后即转 idle，**不再另发交审预告**（第二份预告无新信息）；approve 附可执行 nit 用 `coherd feedback` 单独发 executor，**不重发第二条 approve**；收到 approve 后**不回 ack**（无新信息）；coordinator 整合交付以 `coherd notify` 上报用户（**单向只对用户，严禁广播 peer**：交付完成或合并后严禁向 executor / reviewer / libero 补发完工知会，防全员无意义唤醒）。
 - **token 控制**：全部细则（交审正文 ≤400 字与合并计票 / 输入端控制 / revise 成本优先）见 §9 ①–③，本条不复述。
 
@@ -159,6 +167,7 @@ reviewer **最小审查集**（每次审查必做，顺序固定 = 五查）：
 | coordinator | 只读/检索类工具（含 web_search 调研开源先例与权威文档；拆解、分派、讨论、整合所需）；只读 git 命令（带 `GIT_OPTIONAL_LOCKS=0`）；写 session 协作元数据（spec / plan / tracker）；**一次性运维动作**（`git status --porcelain` 输出为空时，清单见 §12） | 直接编辑代码/写仓库文件（用户明确指派除外，见 §12）；未在 §12 放开的仓库级 git 写操作 |
 | executor | 完整代码编辑与运行工具；独占 git 写操作与 `index.lock` 治理；网络检索**仅按 §3 边界显式授权**（授权形态见 §3；默认不查；场景定义处见 `coordinator.md`） | 越出任务工具边界的写操作；改动配置/秘密文件；常规编码禁发散检索（显式授权除外） |
 | reviewer | 只读审查 + 跑验证；只读/检索类工具（含 web_search 独立核验外部规范、先例死角与漏洞风险）；只读 git 命令（带 `GIT_OPTIONAL_LOCKS=0`）；写审查结论（verdict）；**一次性运维动作**（`git status --porcelain` 输出为空时，清单见 §12） | 直接修改被审产出（须退回 executor）；越过自己工具边界的操作；编辑仓库代码与改动配置；未在 §12 放开的仓库级 git 写操作 |
+| watcher | 只读观察与只读命令（含只读 git 命令带 `GIT_OPTIONAL_LOCKS=0`、变更请求/issue/CI 状态、只读页面/数据库核验）；写自己的 watch-list 与临时草稿；按 `watcher.md` 显式全名出站提醒 | 改业务仓库源码/测试/配置/秘密文件；提交推送；写 spec/plan；业务裁决与代改他人产出；出 approve/revise；执行上下文治理；未获用户逐次授权的外部写入 |
 
 executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限收紧由用户 CLI 配置负责（同 reviewer 见 roles/reviewer.md）。
 
@@ -200,6 +209,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 - 基于 herdr idle/done 事件交接：上一环完成 → 由**发起方以 `coherd feedback` 推送唤醒**下一环（内部经 `herdr agent prompt` 送达并唤醒 idle 待机者），下一环自己不去捞；读取能力的许可与配额见 §0 `pull` 条。
 - **探活禁令（目的禁止，命令名只是例示）**：凡为判断对端是否在工作 / 任务进展 / 消息是否已读而查询状态或日志，**一律禁止——判据是目的，不是命令名**。例示非穷举：`herdr agent list`（取 `agent_status`）、`tail` / `cat` / `grep` 读 session `events.log`、`ps` / `pgrep` 找 peer 进程，以及任何换名同效的手段（进程自身治理不属探活，如 §5 孤儿锁判据 `pgrep -x git`，不受本例示约束）。唯一的进度视图是 `coherd task list`（及 `task show <ID>`）；活性与断链判定归用户（`docs/activity.md`）。重发前核对送达只有 §0 `pull` 一条路（≤1 次）。
+- **轮询禁令窄例外（watcher tick）**：手动加载的 watcher 按用户定时 tick 巡检时，仅允许 watcher.md 定义处的两项读取；定义与数值见 `watcher.md`（定义处），本处不复制。
 - **待机动作界外声明**：任一环执行完毕、无下一环时（如 executor 交审且 reviewer approve 后、coordinator 交付后），直接 **转 idle 待机**；无下一环严禁补发无动作诉求的完工知会；`herdr agent prompt` 会自动唤醒 idle 待机者，peer 无需 sleep 阻塞或轮询消息。`herdr agent read` 的许可与配额见 §0 `pull` 条，**不作轮询等待**（待机的 agent 侧定义见 §0 `idle` 条；详见 executor.md「待机」节）。
 - executor/reviewer 启动后读 CONTRACT.md 确认身份, 以 `coherd notify` 向 coordinator 发一次 `standby` 上报（§0 standby/握手, notify 单向不回; 环节映射见 §7 D10）, 随即**转 idle 待机**（herdr 层 pane 挂起; 非 agent CLI 层 hub-wait 等机制, 见 §0 idle）。coordinator 启动确认身份后**立即转 idle 待机**，standby **纯被动接收**，全程事件驱动(§7 下条)。**此握手单向、一次性、不触发 §2 回复义务**——coordinator 不回"收到"，exec/rev 不等回复；coordinator **不等待、不数齐、不轮询(§0)、严禁向 peer 发送任何催促/探测/索要 standby 的消息（包括严禁使用 `herdr agent prompt` 或 `coherd notify/feedback`）**；未收到上报不追究、不探测——沉默即故障信号，用户自然察觉，coordinator 醒来只为响应用户意图。
 - executor 完成 → 直接提交 reviewer 审查（reviewer 读产物验证），结论 approve 单向回流 coordinator；结论 revise 必须退回 executor（并单向抄送 coordinator 进度）；环境/依赖类阻塞 → `coherd notify` 上报 coordinator（原因 + 已尝试手段）；规约漂移 → `coherd feedback` 回流 coordinator（见 §4）；revise 循环 rev→exe→rev 不经 coordinator（仅单向抄送），超 §4 上限（3 轮）才介入仲裁。
@@ -233,9 +243,9 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 ## 10. 事实源与同步（契约文档自身的治理）
 
-- **唯一事实源**：repo `roles/*.md`（CONTRACT.md + coordinator/executor/reviewer/libero.md）为唯一事实源；`install.sh` 单向 repo → `~/.config/coherd/` 覆盖分发（旧副本存 `.bak.<ts>`）。
+- **唯一事实源**：repo `roles/*.md`（CONTRACT.md + coordinator/executor/reviewer/libero/watcher.md + simple 侧 CONTRACT-simple/led/dev）为唯一事实源；`install.sh` 单向 repo → `~/.config/coherd/` 覆盖分发（旧副本存 `.bak.<ts>`）。
 - **改写路径**：契约/角色文档改动一律先改 repo 源、再 `./install.sh` 同步；禁止只改 `~/.config` 副本。
-- **审查验收**：审查清单含「镜像一致校验」——diff `roles/` vs `~/.config/coherd/` 五文档 + `templates/` 目录逐文件应为空。
+- **审查验收**：审查清单含「镜像一致校验」——diff `roles/` vs `~/.config/coherd/` 全部角色文档（含 `watcher.md`）+ `templates/` 目录逐文件应为空。
 - **brief 不重述**：启动 brief（`bin/coherd` `_brief`）只引 CONTRACT §7 D10（唯一权威映射），不重述环节→命令归组。
 - **tracker 边界**：分派 tracker「边界」字段写 `roles/<doc>.md`，不写 `~/.config/coherd/<doc>.md`。
 
@@ -257,6 +267,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 | 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁、`coherd compact` 会话治理） | 任何槽位直接做，不开票 |
 | 命中**仓库**内路径 | 源码、测试、工程配置（`.gitignore` / `pyproject.toml` / CI）、文档、`roles/` 契约 | executor（开票分派） |
 | 只命中 session 协作元数据 | `~/.config/coherd/sessions/**` 下的 spec / plan / tracker / verdict | coordinator / reviewer 直接写 |
+| 只命中 watch-list 观察元数据 | `~/.config/coherd/watch/**` 下的 watch-list（watcher 单实例写者，其他角色只读） | watcher 直接写 |
 | 判不准 | — | 归入「仓库内路径」→ executor |
 | 用户指定 coordinator 改仓库文件 | 情形与上表同，执行方改由用户定 | coordinator 直接做：commit body 记一行 `用户直接指派：<用户原话>`；审查权归用户，不开 tracker、不入 §4、**不设反向复核**；目标文件在 executor active 任务内时先 `coherd notify` 停机再动手 |
 

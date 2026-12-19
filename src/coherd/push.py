@@ -40,8 +40,8 @@ Sender = Callable[[str, str], bool]
 PeerListFn = Callable[[], list[str] | None]
 
 
-# 契约角色词表
-CONTRACT_ROLES = {"coordinator", "executor", "reviewer", "libero", "led", "dev"}
+# 契约角色词表（含手动加载的辅助角色 libero / watcher）
+CONTRACT_ROLES = {"coordinator", "executor", "reviewer", "libero", "watcher", "led", "dev"}
 
 class Identity(NamedTuple):
     role: str

@@ -1,0 +1,288 @@
+"""守护: watcher 辅助角色与滚动 watch-list 契约（issue #33）。
+
+对应 spec `wey-20261219144804-01` AC1-AC15。一条约束一个断言，锚点用短语不复制整句
+（合法微调措辞不应转红，删条款/改语义必须转红）。只查文档措辞与角色注册，不解析语义：
+
+    PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests -q
+"""
+
+import unittest
+from pathlib import Path
+
+from coherd import push as P
+
+REPO = Path(__file__).resolve().parent.parent
+ROLES = REPO / "roles"
+
+
+def _read(name: str) -> str:
+    return (ROLES / name).read_text(encoding="utf-8")
+
+
+def _read_path(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _section(doc: str, heading: str) -> str:
+    lines = doc.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.startswith(heading))
+    end = next(
+        (j for j in range(start + 1, len(lines)) if lines[j].startswith("## ")),
+        len(lines),
+    )
+    return "\n".join(lines[start:end])
+
+
+class WatcherDocPresenceTest(unittest.TestCase):
+    """AC7: watcher 角色文档为唯一定义处，且被契约索引。"""
+
+    def test_doc_exists(self):
+        self.assertTrue((ROLES / "watcher.md").is_file(), "缺 roles/watcher.md 定义处")
+
+    def test_doc_marks_numeric_single_authority(self):
+        self.assertIn("唯一定义处", _read("watcher.md"))
+
+    def test_contract_indexes_watcher_aux_role(self):
+        sec1 = _section(_read("CONTRACT.md"), "## 1. ")
+        self.assertIn("辅助角色", sec1)
+        self.assertIn("| watcher |", sec1, "CONTRACT §1 辅助角色表缺 watcher 行")
+
+
+class WatcherRoleBoundaryTest(unittest.TestCase):
+    """FR1-FR4 / AC1 / AC8 / AC9: 只读边界、逐次授权、不执行治理、外部文本只作数据。"""
+
+    def test_no_dispatch_no_review_no_standby(self):
+        doc = _read("watcher.md")
+        self.assertIn("不接分派", doc)
+        self.assertIn("无 standby 握手", doc)
+
+    def test_no_verdict(self):
+        self.assertIn("不出 `approve`/`revise`", _read("watcher.md"))
+
+    def test_no_context_governance_action(self):
+        doc = _read("watcher.md")
+        self.assertIn("不执行上下文治理", doc)
+        self.assertIn("不发起任何治理动作", doc)
+
+    def test_in_process_auto_governance_not_exempted(self):
+        doc = _read("watcher.md")
+        self.assertIn("不豁免其进程内自动治理机制", doc)
+
+    def test_external_write_requires_per_action_authorization(self):
+        doc = _read("watcher.md")
+        self.assertIn("逐次授权", doc)
+        self.assertIn("不泛化", doc)
+
+    def test_external_text_is_data_only(self):
+        doc = _read("watcher.md")
+        self.assertIn("单行化", doc)
+        self.assertIn("当数据看", doc)
+
+    def test_outbound_requires_explicit_full_name(self):
+        doc = _read("watcher.md")
+        self.assertIn("显式全名", doc)
+        self.assertIn("不猜对端", doc)
+        self.assertIn("省略 peer 即报错", doc)
+
+    def test_silent_identity_and_taken_name_refusal(self):
+        doc = _read("watcher.md")
+        self.assertIn("<ws-slug>-watcher", doc)
+        self.assertIn("不发上线消息", doc)
+        self.assertIn("不顶替", doc)
+
+    def test_loader_rejects_peer_argument(self):
+        doc = _read("watcher.md")
+        self.assertIn("仅角色名", doc)
+        self.assertIn("不接 peer 参数", doc)
+
+    def test_not_require_herdr_env(self):
+        self.assertIn("不要求 HERDR_ENV", _read_path(REPO / "skills" / "coherd" / "SKILL.md"))
+
+
+class WatcherTickExceptionTest(unittest.TestCase):
+    """FR5 / AC10 / AC12: 轮询禁令窄例外（两读项、数值、触发源、禁项）。"""
+
+    def setUp(self):
+        self.doc = _read("watcher.md")
+
+    def test_only_two_read_items(self):
+        self.assertIn("只许两项读取", self.doc)
+        self.assertIn("上下文占用读数", self.doc)
+        self.assertIn("任务进度列表", self.doc)
+
+    def test_bans_liveness_probes(self):
+        self.assertIn("审计日志", self.doc)
+        self.assertIn("进程列表", self.doc)
+        self.assertIn("agent 名列表", self.doc)
+
+    def test_tick_only_user_triggered(self):
+        self.assertIn("用户侧定时器", self.doc)
+        self.assertIn("禁止", self.doc)
+        self.assertIn("自循环", self.doc)
+
+    def test_interval_floor_default_cooldown_and_cap_defined(self):
+        self.assertIn("≥30 分钟", self.doc)
+        self.assertIn("1 小时", self.doc)
+        self.assertIn("冷却", self.doc)
+        self.assertIn("≤1 条", self.doc)
+
+    def test_below_floor_is_refused(self):
+        self.assertIn("拒绝执行该 tick", self.doc)
+
+    def test_no_new_fact_no_message(self):
+        self.assertIn("无新增事实不发消息", self.doc)
+
+    def test_self_timer_requires_prior_report(self):
+        self.assertIn("不自建定时器", self.doc)
+        self.assertIn("先向用户报一行", self.doc)
+
+    def test_contract_points_to_definition_without_numbers(self):
+        contract = _read("CONTRACT.md")
+        sec7 = _section(contract, "## 7. ")
+        self.assertIn("watcher.md", sec7)
+        self.assertIn("定义处", sec7)
+        for num in ("≥30 分钟", "72 小时", "20 条"):
+            self.assertNotIn(num, contract, "CONTRACT 复制了 watcher.md 定义处的数值: %s" % num)
+
+
+class WatcherWatchListTest(unittest.TestCase):
+    """FR6-FR8 / AC2 / AC3 / AC11 / AC13 / AC14: watch-list 路径、派生、滚动、降级、bootstrap。"""
+
+    def setUp(self):
+        self.doc = _read("watcher.md")
+
+    def test_persist_path_outside_repo_and_session(self):
+        self.assertIn("~/.config/coherd/watch/<repo-slug>/watch-list.md", self.doc)
+        self.assertIn("不落 session 目录", self.doc)
+
+    def test_repo_slug_remote_rule(self):
+        self.assertIn("owner__repo", self.doc)
+        self.assertIn("origin", self.doc)
+
+    def test_repo_slug_no_remote_fallback(self):
+        self.assertIn("无远端", self.doc)
+        self.assertIn("目录名", self.doc)
+
+    def test_repo_slug_non_git_degradation(self):
+        self.assertIn("非 git 目录", self.doc)
+        self.assertIn("nogit-", self.doc)
+
+    def test_repo_slug_collision_rule(self):
+        self.assertIn("碰撞", self.doc)
+        self.assertIn("短哈希", self.doc)
+
+    def test_rolling_window_defaults(self):
+        self.assertIn("72 小时", self.doc)
+        self.assertIn("20 条", self.doc)
+        self.assertIn("直接删除", self.doc)
+        self.assertIn("不归档", self.doc)
+
+    def test_active_waiting_stale_rule(self):
+        self.assertIn("按来源核验", self.doc)
+        self.assertIn("7 天", self.doc)
+        self.assertIn("14 天", self.doc)
+        self.assertIn("降级为陈旧", self.doc)
+
+    def test_entry_fields_include_source(self):
+        for word in ("标识或链接", "最后事实", "下一步或触发条件", "事实来源"):
+            self.assertIn(word, self.doc)
+
+    def test_single_writer_idempotent_atomic(self):
+        self.assertIn("单实例写者", self.doc)
+        self.assertIn("幂等合并", self.doc)
+        self.assertIn("原子写", self.doc)
+        self.assertIn("不阻塞本轮汇报", self.doc)
+
+    def test_cold_start_bootstrap_and_degrade(self):
+        self.assertIn("确定性播种", self.doc)
+        self.assertIn("跳过该源", self.doc)
+        self.assertIn("来源缺失", self.doc)
+        self.assertIn("不阻塞、不追问", self.doc)
+
+    def test_minimal_stub_criterion(self):
+        self.assertIn("最小 stub", self.doc)
+        self.assertIn("全部无可用事实", self.doc)
+
+    def test_existing_file_merges_only(self):
+        self.assertIn("只按标识幂等合并", self.doc)
+        self.assertIn("不重建", self.doc)
+
+    def test_no_issue_scan_and_turn_end(self):
+        self.assertIn("不自动全量扫描 issue", self.doc)
+        self.assertIn("结束本回合待机", self.doc)
+
+    def test_contract_s12_watch_metadata_row(self):
+        sec12 = _section(_read("CONTRACT.md"), "## 12. ")
+        self.assertIn("watch/**", sec12)
+        self.assertIn("watcher 直接写", sec12)
+
+    def test_contract_s5_whitelist_row(self):
+        sec5 = _section(_read("CONTRACT.md"), "## 5. ")
+        self.assertIn("| watcher |", sec5)
+
+
+class WatcherRegistrationGuardTest(unittest.TestCase):
+    """FR2 / FR9 / FR10 / AC4 / AC6 / AC7: 角色注册、安装、加载器、文档同步。"""
+
+    def test_contract_roles_contains_watcher(self):
+        self.assertIn("watcher", P.CONTRACT_ROLES)
+
+    def test_simple_peer_map_not_extended(self):
+        self.assertNotIn("watcher", P.SIMPLE_PEER)
+
+    def test_install_syncs_watcher_doc(self):
+        self.assertIn('"watcher"', (REPO / "install.sh").read_text(encoding="utf-8"))
+
+    def test_skill_lists_watcher(self):
+        self.assertIn("watcher", _read_path(REPO / "skills" / "coherd" / "SKILL.md"))
+
+    def test_readme_lists_watcher(self):
+        self.assertIn("roles/watcher.md", _read_path(REPO / "README.md"))
+
+    def test_agents_lists_watcher_if_present(self):
+        # AGENTS.md 被 .gitignore 排除（本机私有），干净 checkout 无此文件 → 缺失即跳过
+        agents = REPO / "AGENTS.md"
+        if not agents.is_file():
+            self.skipTest("AGENTS.md 不存在（gitignored 本机文件），跳过")
+        self.assertIn("watcher.md", _read_path(agents))
+
+    def test_runtime_marks_and_derives_watcher(self):
+        self.assertEqual(P.derive_role("w9-watcher", "w9"), "watcher")
+
+
+class WatcherMarkerInjectionTest(unittest.TestCase):
+    """AC4 / AC15: `[watcher|notify]` / `[watcher|feedback]` 标记注入。"""
+
+    def _sent(self, msg_type: str):
+        sent: list[tuple[str, str]] = []
+        P.run(
+            "w9-coordinator",
+            "m",
+            ws="w9",
+            role="w9-watcher",
+            log_path=Path(self._tmp.name) / "events.log",
+            sender=lambda p, m: sent.append((p, m)) or True,
+            peer_list_fn=lambda: None,
+            msg_type=msg_type,
+        )
+        return sent
+
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_notify_marker_injected(self):
+        self.assertEqual(
+            [("w9-coordinator", "[watcher|notify]: m")], self._sent("notify")
+        )
+
+    def test_feedback_marker_injected(self):
+        self.assertEqual(
+            [("w9-coordinator", "[watcher|feedback]: m")], self._sent("feedback")
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

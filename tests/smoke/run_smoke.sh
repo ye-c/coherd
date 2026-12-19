@@ -199,7 +199,7 @@ case_t8() { # 多执行者 -e 3 全链路
   state t8; local st="$COHERD_SMOKE_STATE"
   run_coherd e3 -e 3 "$WORK/repo" sm21 \
     || { bad "-e 3 启动非 0: $(cat "$st/out-e3")"; return; }
-  eq "-e 3: tab create 恰好 5 次 (rev + 3 exec + libero)" "5" "$(cnt x "$st/tabcnt")"
+  eq "-e 3: tab create 恰好 6 次 (rev + 3 exec + libero + watcher)" "6" "$(cnt x "$st/tabcnt")"
   eq "-e 3: pane run 恰好 5 条 (coord + rev + 3 exec)" "5" "$(wc -l <"$st/runs" | tr -d ' ')"
   eq "-e 3: renames 恰好 5 条" "5" "$(wc -l <"$st/renames" | tr -d ' ')"
   eq "-e 3: rename 含 coord" "1" "$(grep -cF -- '|wsm21-coordinator' "$st/renames")"
@@ -212,7 +212,8 @@ case_t8() { # 多执行者 -e 3 全链路
 exec-1|pane-tab-2
 exec-2|pane-tab-3
 exec-3|pane-tab-4
-libero|pane-tab-5" "$(cat "$st/tab_labels")"
+libero|pane-tab-5
+watcher|pane-tab-6" "$(cat "$st/tab_labels")"
   # brief 指路: 角色恒 executor, 名字带序号
   contains "-e 3: exec-1 brief 角色未被污染" "你是 executor · agent 名 wsm21-executor-1" "$st/brief_wsm21-executor-1"
   contains "-e 3: exec-2 brief 角色未被污染" "你是 executor · agent 名 wsm21-executor-2" "$st/brief_wsm21-executor-2"
