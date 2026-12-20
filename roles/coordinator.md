@@ -89,6 +89,7 @@
 
 **Step 2 方案（How，落 `<id>.plan.md`，与 spec 同标识 1:1）**
 - 必填：现状差异分析（现有 vs 目标）、架构调整说明、**改动文件白名单**（新增/修改 + 影响范围，executor 唯一改动面）、迁移与回滚。
+- **第二使用点**：新增抽象 / 配置 / 参数须列出第二使用点（现存代码，或本 plan 改动落地后的真实调用 / 取值点；总计 ≥2 个使用点，指名文件 + 符号）；列不出 → 删，或回写 spec 决策 Dn（附理由）走豁免（判据定义见 CONTRACT §0「过度设计 / YAGNI」）。核查人：reviewer 预审。
 - 元数据四键：`kind: plan`，`parent_spec` = 同标识 spec id。骨架取 `~/.config/coherd/templates/plan.template.md`。
 - 任务只连 `parent_spec`，不新增方案指针（CONTRACT §3）；依赖关系留任务正文手记，不进 CLI。
 
