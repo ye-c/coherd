@@ -548,3 +548,202 @@ describe("接线：卡住不压（不调 ctx.compact）", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+// ── 激活时序（issue #35）：启动解析失败 → 事件驱动重试；成功一次后锁定；始终失败零副作用 ──
+import * as net from "node:net";
+
+interface FakeHerdr {
+  agents: Array<{ pane_id: string; name: string }> | null;
+  calls: number;
+}
+
+async function startFakeHerdr(socketPath: string, state: FakeHerdr) {
+  const srv = net.createServer((sock) => {
+    state.calls += 1;
+    let buf = "";
+    sock.on("data", (d) => {
+      buf += d.toString("utf8");
+      if (buf.includes("\n")) {
+        try {
+          sock.write(JSON.stringify({ jsonrpc: "2.0", id: "x", result: { agents: state.agents ?? [] } }) + "\n");
+        } finally {
+          sock.end();
+        }
+      }
+    });
+    sock.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => srv.listen(socketPath, resolve));
+  return srv;
+}
+
+function auditEvents(dir: string): string[] {
+  try {
+    return fs
+      .readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((ln) => JSON.parse(ln).event as string);
+  } catch {
+    return [];
+  }
+}
+
+const LOW_THRESHOLD = { autoPercent: 0, autoPercentSmallWindow: 0, minTokens: 0, backstopPercent: 99 };
+
+describe("激活时序：事件驱动重试（issue #35）", () => {
+  test("启动解析失败 → 后续事件重试成功 → activated 恰一次且锁定不再重查", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const sock = path.join(dir, "herdr.sock");
+    const fake: FakeHerdr = { agents: [], calls: 0 }; // rename 前：名单里没有本 pane 的 coherd 名
+    const srv = await startFakeHerdr(sock, fake);
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(LOW_THRESHOLD));
+
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: undefined,
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: sock,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        // 启动时不能激活：无 activated、无 state、无 compact
+        expect(auditEvents(dir)).toEqual([]);
+        expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(false);
+        expect(h.compactCallsRef()).toBe(0);
+
+        // rename 后：后续 turn_end 事件可查到 <ws>-<role>
+        fake.agents = [{ pane_id: "p1", name: "w9-executor" }];
+        await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
+        // 激活后再走该事件原有治理逻辑（低阈值 → 同事件触发 compact_request）；activated 先于它
+        expect(auditEvents(dir)[0]).toBe("activated");
+        expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(true);
+
+        // 已锁定：后续边界事件不再重查、不重复写 activated
+        const callsAfter = fake.calls;
+        await h.handlers.agent_settled({}, h.ctx);
+        await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
+        expect(fake.calls).toBe(callsAfter);
+        expect(auditEvents(dir).filter((e) => e === "activated").length).toBe(1);
+      },
+    );
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("agent_settled 也可触发重试激活（启动失败后首次成功）", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const sock = path.join(dir, "herdr.sock");
+    const fake: FakeHerdr = { agents: [], calls: 0 };
+    const srv = await startFakeHerdr(sock, fake);
+
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: undefined,
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: sock,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        expect(auditEvents(dir)).toEqual([]);
+        fake.agents = [{ pane_id: "p1", name: "w9-executor" }];
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(auditEvents(dir)).toEqual(["activated"]);
+      },
+    );
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("始终解析失败 → 保持未激活、零副作用（不压缩/不写 state/不写审计/不发消息）", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(LOW_THRESHOLD));
+
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: undefined,
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: path.join(dir, "missing.sock"), // 不可连接 → 查询失败
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        for (let i = 0; i < 3; i++) {
+          await h.handlers.turn_end({ toolResults: [] }, h.ctx);
+          await h.handlers.agent_settled({}, h.ctx);
+        }
+      },
+    );
+    expect(h.compactCallsRef()).toBe(0);
+    expect(h.sent.length).toBe(0);
+    expect(h.notifies.length).toBe(0);
+    expect(auditEvents(dir)).toEqual([]);
+    expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("环境缺失（无角色 env / 无 pane / 无 socket）不抛异常且保持未激活", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: undefined,
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: undefined,
+        HERDR_PANE_ID: undefined,
+        HERDR_SOCKET_PATH: undefined,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        await h.handlers.turn_end({ toolResults: [] }, h.ctx);
+        await h.handlers.agent_settled({}, h.ctx);
+      },
+    );
+    expect(h.compactCallsRef()).toBe(0);
+    expect(auditEvents(dir)).toEqual([]);
+    expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("启动即解析成功 → 只初始化一次，后续事件不重复 activated/不重置状态", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(LOW_THRESHOLD));
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        expect(auditEvents(dir)).toEqual(["activated"]);
+        // 首次安全边界触发自动压缩（state 初始化后正常治理）
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(1);
+        // 后续事件不重复初始化：activated 仍 1 次，且状态累积（autoArmed 不因重新初始化被重置）
+        await h.handlers.agent_settled({}, h.ctx);
+        await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
+        expect(auditEvents(dir).filter((e) => e === "activated").length).toBe(1);
+        const state = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state.json"), "utf8"));
+        expect(state.sessionKey).toBe("sess-1");
+        expect(state.autoArmed).toBe(false);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

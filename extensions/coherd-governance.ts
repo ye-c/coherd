@@ -500,6 +500,29 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     }
   };
 
+  // 激活解析（可重复调用，事件驱动）；成功 → 一次性初始化（state + `activated` 审计一次）后锁定，不再重查。
+  // 失败 → 无任何副作用（不建 state、不写审计、不压缩）。
+  const tryActivate = async (ctx: ExtensionContext): Promise<boolean> => {
+    if (role) return true; // 已激活即锁定，不重复初始化
+    if (!paths) return false;
+    const env = process.env as ActivationEnv;
+    const agents = await lookupAgents(env.HERDR_SOCKET_PATH);
+    const resolved = resolveActivation(env, agents);
+    if (!resolved) return false;
+    role = resolved;
+    const sessionKey = String(ctx.sessionManager.getSessionId?.() ?? "session");
+    let loaded: GovState | null = null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(paths.state, "utf8"));
+      if (raw && raw.sessionKey === sessionKey) loaded = raw as GovState;
+    } catch {
+      loaded = null;
+    }
+    state = loaded ?? newGovState(sessionKey);
+    audit("activated", { role });
+    return true;
+  };
+
   pi.on("session_start", async (_event, ctx: ExtensionContext) => {
     paths = governancePaths(configHome(process.env as Record<string, string | undefined>));
     // 配置：非法 → 停用 + 一次通知
@@ -515,27 +538,16 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       audit("config_error", { error: parsed.error });
       notifyUser(ctx, `coherd 自治理配置错误，已停用自动压缩：${parsed.error}；${visibleChannel()}`, "error");
     }
-    const env = process.env as ActivationEnv;
-    const agents = await lookupAgents(env.HERDR_SOCKET_PATH);
-    role = resolveActivation(env, agents);
-    if (!role) {
-      state = null;
-      return; // 非 coherd 会话 / 无法确定角色 → 不激活
-    }
-    const sessionKey = String(ctx.sessionManager.getSessionId?.() ?? "session");
-    let loaded: GovState | null = null;
-    try {
-      const raw = JSON.parse(fs.readFileSync(paths.state, "utf8"));
-      if (raw && raw.sessionKey === sessionKey) loaded = raw as GovState;
-    } catch {
-      loaded = null;
-    }
-    state = loaded ?? newGovState(sessionKey);
-    audit("activated", { role });
+    // 启动事件时角色名可能尚不可查（coherd 启动器先 pane run 后 rename，且不注入角色 env）
+    // → 解析失败保留未激活，后续 turn_end / agent_settled 事件重试激活（事件驱动，非轮询）
+    await tryActivate(ctx);
   });
 
   pi.on("turn_end", async (event: { toolResults?: Array<{ isError?: boolean }> }, ctx: ExtensionContext) => {
-    if (!role || !state) return;
+    if (!role) {
+      if (!(await tryActivate(ctx))) return; // 未激活：零副作用（不读 usage、不写 state、不压缩）
+    }
+    if (!state) return;
     const usage = ctx.getContextUsage() as ContextUsageLike | undefined;
     if (usage && state.awaitingNewReading) {
       const r = onNewReading(state, config, usage);
@@ -571,7 +583,10 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_settled", async (_event, ctx: ExtensionContext) => {
-    if (!role || !state) return;
+    if (!role) {
+      if (!(await tryActivate(ctx))) return; // 未激活：零副作用
+    }
+    if (!state) return;
     if (state.stuckCount >= config.stuckTurns) return; // 卡住不压
     const usage = ctx.getContextUsage() as ContextUsageLike | undefined;
     if (usage && safeBoundary(ctx)) evaluateAndAct(ctx, usage);
