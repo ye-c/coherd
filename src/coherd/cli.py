@@ -206,8 +206,13 @@ def compact_cmd(
     if reason:
         _fatal(f"[compact] 拒绝：{reason}")
     if settle is None:
-        # 缺省：投递 /compact 后等待对端回到空闲（宿主原语，有界超时）再投第二条重载
-        r = _compact.run(peer_agent, focus=focus, wait_idle=_compact.wait_peer_idle)
+        # 缺省：投递 /compact 后确认真实压缩完成（对端 pi 会话 jsonl 新增 compaction 条目，
+        # 有界超时；不依赖 herdr agent wait 的当前态匹配），确认后才投第二条重载
+        r = _compact.run(
+            peer_agent,
+            focus=focus,
+            wait_compact_done=_compact.make_compact_done_waiter(peer_agent),
+        )
     else:
         r = _compact.run(peer_agent, focus=focus, settle=settle)
     if r["ok"]:
@@ -218,9 +223,10 @@ def compact_cmd(
         # 第一条失败即中止（第二条未发），文案须区分「未发」与「发了但失败」，否则误导排查
         if r.get("timed_out"):
             msg = (
-                "[compact] 等待对端空闲超时"
-                f"（默认 {_compact.COMPACT_WAIT_IDLE_TIMEOUT_MS // 1000}s）"
-                "：/compact 已投递但契约重载未发（不报成功、未记冷却；可加 --settle 显式覆盖等待）"
+                "[compact] 未确认对端压缩完成"
+                f"（等待会话记录新增 compaction 条目超时，默认 {_compact.COMPACT_WAIT_DONE_TIMEOUT_MS // 1000}s；"
+                "对端非 pi / 无会话记录文件 / 压缩失败均无法确认）"
+                "：/compact 已投递但契约重载未发（不报成功、未记冷却；可加 --settle <秒> 显式覆盖等待）"
             )
         elif not r["accepted_compact"]:
             msg = "[compact] /compact 未投递（对端多半不在 herdr 托管中，第二条契约重载未发）"

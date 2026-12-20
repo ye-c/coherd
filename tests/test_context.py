@@ -130,9 +130,6 @@ class ContextPctTest(unittest.TestCase):
         self.assertEqual(C.load_windows(home), {("ali-sg", "m"): 200})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AgentHomeEnvTest(unittest.TestCase):
     """FR8/AC8: 上下文窗口目录遵循 PI_CODING_AGENT_DIR；未设走默认 ~/.pi/agent。"""
@@ -161,3 +158,6 @@ class AgentHomeEnvTest(unittest.TestCase):
         finally:
             if old is not None:
                 os.environ["PI_CODING_AGENT_DIR"] = old
+
+if __name__ == "__main__":
+    unittest.main()

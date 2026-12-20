@@ -4,6 +4,7 @@
 全部用临时目录注入，不碰真实 ~/.config 与宿主 herdr env。
 """
 
+import json
 import os
 import time
 import unittest
@@ -223,12 +224,13 @@ class CliEnforcementTest(unittest.TestCase):
         self.assertIn("用户显式触发 --force", res.output)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class WaitCompactDoneTest(unittest.TestCase):
+    """FR1/AC1-AC3: L2 以「会话 jsonl 新增 compaction 条目」为确定性完成判据（不用当前态匹配）。"""
 
-
-class WaitIdleTest(unittest.TestCase):
-    """FR7/AC7: /compact 后等待对端空闲（有界）再投重载；超时不报成功；--settle 覆盖；force 记录。"""
+    def _sess(self, d: Path, lines: list[str], name: str = "sess.jsonl") -> Path:
+        p = d / name
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return p
 
     def _run(self, **kw):
         calls = []
@@ -237,35 +239,120 @@ class WaitIdleTest(unittest.TestCase):
         r = C.run("w9-executor", **kwargs)
         return r, calls
 
-    def test_waits_idle_then_sends_reload_once(self):
-        seen = []
-        r, calls = self._run(wait_idle=lambda p: seen.append(p) or True)
-        self.assertEqual(["w9-executor"], seen)
-        self.assertEqual(2, len(calls))
-        self.assertTrue(r["ok"])
-        self.assertFalse(r["timed_out"])
+    def test_old_compaction_entry_before_offset_does_not_count(self):
+        with TemporaryDirectory() as tmp:
+            p = self._sess(Path(tmp), [json.dumps({"type": "message"}), json.dumps({"type": "compaction", "summary": "old"})])
+            offset = p.stat().st_size
+            clock = {"t": 0.0}
+            ok = C.wait_compact_entry(
+                str(p), offset, timeout_ms=1000, poll_interval=0.2,
+                now_fn=lambda: clock.__setitem__("t", clock["t"] + 5.0) or clock["t"],
+                sleep_fn=lambda s: None,
+            )
+            self.assertFalse(ok)  # 发送前已有的旧 compaction 条目不算；未新增 → 超时 False
 
-    def test_wait_timeout_does_not_send_reload_and_not_ok(self):
-        r, calls = self._run(wait_idle=lambda p: False)
+    def test_immediate_idle_peer_does_not_pass_old_trap(self):
+        # 旧实现 wait_peer_idle 对「当前 idle」立即 True；新等待器不因对端空闲（无新条目）放行
+        with TemporaryDirectory() as tmp:
+            p = self._sess(Path(tmp), [json.dumps({"type": "message"})])
+            clock = {"t": 0.0}
+            slept = []
+            waiter = C.make_compact_done_waiter(
+                "w9-executor", timeout_ms=1000, poll_interval=0.2,
+                session_path_fn=lambda peer: str(p),
+                now_fn=lambda: clock.__setitem__("t", clock["t"] + 0.3) or clock["t"],
+                sleep_fn=lambda s: slept.append(s),
+            )
+            self.assertFalse(waiter("w9-executor"))
+            self.assertGreater(len(slept), 0)  # 确实等待过而不是立即放行
+
+    def test_new_compaction_entry_after_offset_confirms(self):
+        with TemporaryDirectory() as tmp:
+            p = self._sess(Path(tmp), [json.dumps({"type": "message"})])
+            offset = p.stat().st_size
+            with p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "compaction", "summary": "new"}) + "\n")
+            clock = {"t": 0.0}
+            slept = []
+            ok = C.wait_compact_entry(
+                str(p), offset, timeout_ms=1000,
+                now_fn=lambda: clock.__setitem__("t", clock["t"] + 1.0) or clock["t"],
+                sleep_fn=lambda s: slept.append(s),
+            )
+            self.assertTrue(ok)
+            self.assertIn(C.COMPACT_CONFIRM_GRACE_S, slept)  # 检测到条目后留极短宽限再投递
+
+    def test_waits_through_polls_until_entry_appears(self):
+        with TemporaryDirectory() as tmp:
+            p = self._sess(Path(tmp), [json.dumps({"type": "message"})])
+            clock = {"t": 0.0, "polls": 0}
+            def fake_sleep(_s):
+                clock["t"] += 0.2
+                clock["polls"] += 1
+                if clock["polls"] >= 2:
+                    with p.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps({"type": "compaction"}) + "\n")
+            ok = C.wait_compact_entry(
+                str(p), p.stat().st_size, timeout_ms=5000, poll_interval=0.2,
+                now_fn=lambda: clock["t"], sleep_fn=fake_sleep,
+            )
+            self.assertTrue(ok)
+            self.assertGreaterEqual(clock["polls"], 2)
+
+    def test_done_peer_still_confirmed_via_session_entry(self):
+        # 判据不看 agent 状态：idle/done 均可接收，不存在因排除 done 导致的误超时
+        with TemporaryDirectory() as tmp:
+            p = self._sess(Path(tmp), [json.dumps({"type": "compaction"})])
+            self.assertTrue(C.wait_compact_entry(str(p), 0, now_fn=lambda: 0.0, sleep_fn=lambda s: None))
+            # 不再依赖 herdr agent wait（当前态匹配）子进程
+            src = Path(C.__file__).read_text(encoding="utf-8")
+            self.assertNotIn("herdr\", \"agent\", \"wait", src)
+            self.assertNotIn("subprocess", src)
+
+    def test_no_session_path_fails_immediately_without_waiting(self):
+        slept = []
+        waiter = C.make_compact_done_waiter(
+            "w9-executor", session_path_fn=lambda peer: None,
+            now_fn=lambda: 0.0, sleep_fn=lambda s: slept.append(s),
+        )
+        self.assertFalse(waiter("w9-executor"))
+        self.assertEqual([], slept)
+
+    def test_peer_session_path_from_agent_list(self):
+        agents = [{"name": "w9-executor", "agent_session": {"kind": "path", "value": "/tmp/s.jsonl"}}]
+        with mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": "/tmp/fake.sock"}), mock.patch(
+            "coherd.client.agent_list", return_value=agents
+        ):
+            self.assertEqual("/tmp/s.jsonl", C.peer_session_path("w9-executor"))
+            self.assertIsNone(C.peer_session_path("w9-reviewer"))
+
+    def test_no_socket_env_returns_none(self):
+        old = os.environ.pop("HERDR_SOCKET_PATH", None)
+        try:
+            self.assertIsNone(C.peer_session_path("w9-executor"))
+        finally:
+            if old is not None:
+                os.environ["HERDR_SOCKET_PATH"] = old
+
+    def test_timeout_does_not_send_reload_and_not_ok(self):
+        r, calls = self._run(wait_compact_done=lambda p: False)
         self.assertEqual(1, len(calls))  # 只发了 /compact
         self.assertFalse(r["ok"])
         self.assertTrue(r["timed_out"])
         self.assertFalse(r["accepted_reload"])
 
-    def test_default_wait_idle_timeout_is_bounded(self):
-        self.assertGreater(C.COMPACT_WAIT_IDLE_TIMEOUT_MS, 0)
-        self.assertLessEqual(C.COMPACT_WAIT_IDLE_TIMEOUT_MS, 120000)
+    def test_wait_success_sends_reload_once(self):
+        seen = []
+        r, calls = self._run(wait_compact_done=lambda p: seen.append(p) or True)
+        self.assertEqual(["w9-executor"], seen)
+        self.assertEqual(2, len(calls))
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["timed_out"])
 
-    def test_wait_peer_idle_uses_herdr_wait_with_timeout(self):
-        with mock.patch.object(C.subprocess, "run") as run:
-            run.return_value = mock.Mock(returncode=0)
-            self.assertTrue(C.wait_peer_idle("w9-executor", timeout_ms=1234))
-        argv = run.call_args[0][0]
-        self.assertEqual(["herdr", "agent", "wait", "w9-executor", "--until", "idle", "--timeout", "1234"], argv)
-
-    def test_wait_peer_idle_failure_returns_false(self):
-        with mock.patch.object(C.subprocess, "run", side_effect=FileNotFoundError):
-            self.assertFalse(C.wait_peer_idle("w9-executor"))
+    def test_default_wait_timeout_is_bounded(self):
+        self.assertGreater(C.COMPACT_WAIT_DONE_TIMEOUT_MS, 0)
+        self.assertLessEqual(C.COMPACT_WAIT_DONE_TIMEOUT_MS, 120000)
+        self.assertGreater(C.COMPACT_POLL_INTERVAL_S, 0)
 
     def test_record_compact_force_flag_persisted(self):
         with TemporaryDirectory() as tmp:
@@ -279,9 +366,15 @@ class WaitIdleTest(unittest.TestCase):
         self.assertNotIn("<role>", msg)
         self.assertIn("角色.md", C.render_reload_msg("opaque-name"))
 
+    def test_role_of_takes_last_segment(self):
+        # 工作区名含角色词（dev-executor）不误判：取末段真实角色
+        self.assertEqual("executor", C.role_of("dev-executor"))
+        self.assertEqual("executor", C.role_of("w9-executor-2"))
+        self.assertIn("executor.md", C.render_reload_msg("dev-executor"))
+
 
 class CliWaitAndForceTest(unittest.TestCase):
-    """AC7: CLI 默认等待空闲；超时非零退出不写冷却；--settle 覆盖等待；--force 打标。"""
+    """AC7: CLI 默认确认真实压缩完成；超时非零退出不写冷却；--settle 覆盖；--force 打标。"""
 
     def _invoke(self, args: list[str]):
         from typer.testing import CliRunner
@@ -300,31 +393,37 @@ class CliWaitAndForceTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_default_passes_wait_idle_waiter(self):
+    def test_default_passes_compact_done_waiter(self):
         fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
+        sentinel = lambda peer: True  # noqa: E731
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
-            C, "run", return_value=fake
-        ) as run, mock.patch.object(C, "record_compact"):
+            C, "make_compact_done_waiter", return_value=sentinel
+        ), mock.patch.object(C, "run", return_value=fake) as run, mock.patch.object(C, "record_compact"):
             res = self._invoke(["w9-executor"])
         self.assertEqual(0, res.exit_code)
-        self.assertIs(run.call_args.kwargs.get("wait_idle"), C.wait_peer_idle)
+        self.assertIs(run.call_args.kwargs.get("wait_compact_done"), sentinel)
 
     def test_timeout_exits_nonzero_and_does_not_record(self):
         fake = {"ok": False, "accepted_compact": True, "accepted_reload": False, "timed_out": True}
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
-            C, "run", return_value=fake
-        ), mock.patch.object(C, "record_compact") as rec:
+            C, "make_compact_done_waiter", return_value=lambda peer: False
+        ), mock.patch.object(C, "run", return_value=fake), mock.patch.object(C, "record_compact") as rec:
             res = self._invoke(["w9-executor"])
         self.assertNotEqual(0, res.exit_code)
-        self.assertIn("等待对端空闲超时", res.output)
+        self.assertIn("未确认对端压缩完成", res.output)
+        self.assertIn("--settle", res.output)
         rec.assert_not_called()
 
-    def test_settle_option_overrides_wait_idle(self):
+    def test_settle_option_overrides_wait(self):
         fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
             C, "run", return_value=fake
         ) as run, mock.patch.object(C, "record_compact"):
             res = self._invoke(["w9-executor", "--settle", "0.5"])
         self.assertEqual(0, res.exit_code)
-        self.assertIsNone(run.call_args.kwargs.get("wait_idle"))
+        self.assertIsNone(run.call_args.kwargs.get("wait_compact_done"))
         self.assertEqual(0.5, run.call_args.kwargs.get("settle"))
+
+
+if __name__ == "__main__":
+    unittest.main()

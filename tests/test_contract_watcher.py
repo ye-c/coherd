@@ -121,7 +121,7 @@ class WatcherTickExceptionTest(unittest.TestCase):
         self.assertIn("自循环", self.doc)
 
     def test_interval_floor_default_cooldown_and_cap_defined(self):
-        self.assertIn("≥30 分钟", self.doc)
+        self.assertIn("最小间隔 **30 分钟**", self.doc)
         self.assertIn("1 小时", self.doc)
         self.assertIn("冷却", self.doc)
         self.assertIn("≤1 条", self.doc)
@@ -331,3 +331,23 @@ class WatcherIssue37Test(unittest.TestCase):
         contract = _read("CONTRACT.md")
         self.assertIn("两项**集群侧**读取", contract)
         self.assertIn("§5 白名单", contract)
+
+
+class WatcherIssue38Test(unittest.TestCase):
+    """issue #38: 冷却字段形态统一、最小间隔措辞、本地路径型 remote 归类。"""
+
+    def setUp(self):
+        self.doc = _read("watcher.md")
+
+    def test_cooldown_field_form_is_unified(self):
+        self.assertIn('{ "<peer>": "<时间>" }', self.doc)
+        self.assertNotIn("`<peer>: <时间>`", self.doc)
+
+    def test_min_interval_wording(self):
+        self.assertIn("巡检最小间隔", self.doc)
+        self.assertNotIn("巡检频率下限", self.doc)
+
+    def test_local_path_remote_classified(self):
+        self.assertIn("本地路径型", self.doc)
+        self.assertIn("/srv/git/Team/Repo.git", self.doc)
+        self.assertIn("`team__repo`", self.doc)

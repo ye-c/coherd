@@ -29,6 +29,10 @@ import {
 } from "./coherd-governance.ts";
 
 const CFG = { ...DEFAULT_CONFIG };
+
+function statePath(dir: string, sessionId = "sess-1"): string {
+  return stateFileFor(path.join(dir, "governance", "state"), sessionId);
+}
 const NOW = 1_700_000_000_000;
 
 function usage(percent: number, tokens: number, contextWindow = 200_000) {
@@ -137,13 +141,19 @@ describe("边界门", () => {
 describe("冷却与上限", () => {
   test("冷却期内不自动压", () => {
     const base = newGovState("s");
-    const s = onCompactComplete({ ...base, autoArmed: true, softArmed: true }, CFG, NOW, { auto: true });
+    const s = {
+      ...onCompactComplete({ ...base, autoArmed: true, softArmed: true }, CFG, NOW, { auto: true }),
+      awaitingNewReading: false, // 新读数已到达（冷却仍生效）
+    };
     const r = evaluate(s, CFG, usage(65, 130_000), NOW + 60_000);
     expect(r.action).toEqual({ kind: "cooldown_skip" });
   });
 
   test("冷却过后可再压", () => {
-    const s = onCompactComplete(newGovState("s"), CFG, NOW, { auto: true });
+    const s = {
+      ...onCompactComplete(newGovState("s"), CFG, NOW, { auto: true }),
+      awaitingNewReading: false, // 新读数已到达
+    };
     const r = evaluate(s, CFG, usage(65, 130_000), NOW + CFG.cooldownMinutes * 60_000 + 1);
     expect(r.action).toEqual({ kind: "compact", reason: "auto" });
   });
@@ -659,7 +669,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
         await h.handlers.session_start({}, h.ctx);
         // 启动时不能激活：无 activated、无 state、无 compact
         expect(auditEvents(dir)).toEqual([]);
-        expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(false);
+        expect(fs.existsSync(statePath(dir, "sess-1"))).toBe(false);
         expect(h.compactCallsRef()).toBe(0);
 
         // rename 后：后续 turn_end 事件可查到 <ws>-<role>
@@ -667,7 +677,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
         await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
         // 激活后再走该事件原有治理逻辑（低阈值 → 同事件触发 compact_request）；activated 先于它
         expect(auditEvents(dir)[0]).toBe("activated");
-        expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(true);
+        expect(fs.existsSync(statePath(dir, "sess-1"))).toBe(true);
 
         // 已锁定：后续边界事件不再重查、不重复写 activated
         const callsAfter = fake.calls;
@@ -737,7 +747,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
     expect(h.sent.length).toBe(0);
     expect(h.notifies.length).toBe(0);
     expect(auditEvents(dir)).toEqual([]);
-    expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(false);
+    expect(fs.existsSync(statePath(dir, "sess-1"))).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -762,7 +772,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
     );
     expect(h.compactCallsRef()).toBe(0);
     expect(auditEvents(dir)).toEqual([]);
-    expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(false);
+    expect(fs.existsSync(statePath(dir, "sess-1"))).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -783,7 +793,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
         await h.handlers.agent_settled({}, h.ctx);
         await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
         expect(auditEvents(dir).filter((e) => e === "activated").length).toBe(1);
-        const state = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state", "sess-1.json"), "utf8"));
+        const state = JSON.parse(fs.readFileSync(statePath(dir, "sess-1"), "utf8"));
         expect(state.sessionKey).toBe("sess-1");
         expect(state.autoArmed).toBe(false);
       },
@@ -838,13 +848,17 @@ describe("H1 硬底档同等记账（上限 / 回顶 / 熔断 / actionReason）"
     await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
     h.setCompacting(false);
     await new Promise((r) => setTimeout(r, 5));
-    const st = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state", "sess-1.json"), "utf8"));
+    const st = JSON.parse(fs.readFileSync(statePath(dir, "sess-1"), "utf8"));
     expect(st.autoCount).toBe(1);
     expect(st.awaitingNewReading).toBe(true);
     expect(st.lastAutoCompactAt).not.toBeNull();
     const complete = auditEntries(dir).find((e) => e.event === "compact_complete");
     expect(complete?.actionReason).toBe("backstop");
     expect(complete?.auto).toBe(true);
+    // 产生新请求读数（清 awaitingNewReading 门）后才在下一个安全边界评估
+    h.setIdle(false);
+    await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
+    h.setIdle(true);
     // 第二次安全边界：达上限 → cap_skip，不再发起压缩
     await h.handlers.agent_settled({}, h.ctx);
     expect(h.compactCallsRef()).toBe(1);
@@ -875,7 +889,7 @@ describe("H1 硬底档同等记账（上限 / 回顶 / 熔断 / actionReason）"
       await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
       h.setIdle(true);
     }
-    const st = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state", "sess-1.json"), "utf8"));
+    const st = JSON.parse(fs.readFileSync(statePath(dir, "sess-1"), "utf8"));
     expect(st.breakerOpen).toBe(true);
     expect(h.notifies.filter((n) => n.msg.includes("熔断")).length).toBe(1);
     expect(auditEvents(dir).filter((e) => e === "breaker").length).toBe(1);
@@ -935,8 +949,13 @@ describe("H2 可靠重读投递（压缩中不发送 / 安全点恰一次 / 失�
 });
 
 describe("M3 每会话状态隔离 + 原子写 + 重载恢复", () => {
-  test("stateFileFor 安全化 + atomicWriteFile 原子替换无临时残留", () => {
-    expect(stateFileFor("/d", "a/b c")).toBe("/d/a_b_c.json");
+  test("stateFileFor 安全化 + 短哈希防碰撞 + atomicWriteFile 原子替换无临时残留", () => {
+    const f = stateFileFor("/d", "a/b c");
+    expect(f.startsWith("/d/a_b_c-")).toBe(true);
+    expect(f.endsWith(".json")).toBe(true);
+    // 不同 sessionKey 经替换/截断后主体相同也不碰撞（短哈希后缀）
+    expect(stateFileFor("/d", "a/b")).not.toBe(stateFileFor("/d", "a_b"));
+    expect(stateFileFor("/d", "x".repeat(120) + "A")).not.toBe(stateFileFor("/d", "x".repeat(120) + "B"));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-atomic-"));
     const file = path.join(dir, "s.json");
     expect(atomicWriteFile(file, '{"x":1}')).toBe(true);
@@ -974,8 +993,8 @@ describe("M3 每会话状态隔离 + 原子写 + 重载恢复", () => {
     // 会话 B：独立文件，不改 A
     const hb = await bootSession("sess-b");
     await hb.handlers.turn_end({ toolResults: [{ isError: false }] }, hb.ctx);
-    const aFile = path.join(dir, "governance", "state", "sess-a.json");
-    const bFile = path.join(dir, "governance", "state", "sess-b.json");
+    const aFile = statePath(dir, "sess-a");
+    const bFile = statePath(dir, "sess-b");
     const aState = JSON.parse(fs.readFileSync(aFile, "utf8"));
     const bState = JSON.parse(fs.readFileSync(bFile, "utf8"));
     expect(aState.autoCount).toBe(1);
@@ -1128,5 +1147,57 @@ describe("FR6 配置校验与重载文本占位符", () => {
     expect(text).toContain("executor.md");
     expect(text).not.toContain("<role>");
     expect(RELOAD_TEXT).toContain("<role>");
+  });
+});
+
+
+// ── issue #38 残余小修（原型键 / 渲染复用 / 状态文件碰撞 / 硬底档等待新读数门） ──
+describe("issue #38 残余小修", () => {
+  test("原型链键名（toString / constructor / __proto__）判未知键并停用", () => {
+    for (const key of ["toString", "constructor", "__proto__"]) {
+      const raw = `{"${key}": 1}`;
+      const r = parseConfig(raw);
+      expect(r.error).not.toBeNull();
+      expect(r.error).toContain("未知配置键");
+      expect(r.config.enabled).toBe(false);
+    }
+  });
+
+  test("stateFileFor 对不同 sessionKey 产出不同文件", () => {
+    expect(stateFileFor("/d", "sess-a")).not.toBe(stateFileFor("/d", "sess-b"));
+  });
+
+  test("硬底档在等待新读数期间不触发（awaitingNewReading 门）", () => {
+    const s = { ...newGovState("s"), awaitingNewReading: true };
+    expect(evaluate(s, CFG, usage(80, 160_000), NOW).action).toEqual({ kind: "none" });
+    // 新读数到达后清门，硬底档才可再次触发
+    const r = onNewReading(s, CFG, usage(10, 20_000));
+    expect(r.state.awaitingNewReading).toBe(false);
+    expect(evaluate(r.state, CFG, usage(80, 160_000), NOW).action).toEqual({ kind: "compact", reason: "backstop" });
+  });
+
+  test("接线：压缩完成后（未产生新读数）的安全边界不再压硬底档", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { backstopPercent: 75, autoPercent: 99, autoPercentSmallWindow: 99, minTokens: 0, maxPerSession: 10 };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 160_000, contextWindow: 200_000, percent: 80 });
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(1);
+        h.setCompacting(true);
+        await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+        h.setCompacting(false);
+        await new Promise((r) => setTimeout(r, 5));
+        // 旧读数仍是 80%，但尚未产生新请求读数 → 安全边界不得再触发硬底档
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(1);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

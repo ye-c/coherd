@@ -216,7 +216,7 @@ class ExtensionWiringGuardTest(unittest.TestCase):
         self.assertIn("ctx.compact({", self.doc)
 
     def test_reload_triggered_actively_with_send_user_message(self):
-        self.assertIn("pi.sendUserMessage(RELOAD_TEXT", self.doc)
+        self.assertIn("pi.sendUserMessage(renderReloadText(role)", self.doc)
 
     def test_overflow_retry_uses_follow_up(self):
         self.assertIn('deliverAs: "followUp"', self.doc)
@@ -307,7 +307,7 @@ class Issue37DocsSyncTest(unittest.TestCase):
 
     def test_l2_wait_idle_default_and_fail_safe_documented(self):
         doc = _read(DOCS / "governance.md")
-        self.assertIn("等待对端空闲", doc)
+        self.assertIn("type=compaction", doc)
         self.assertIn("30000 ms", doc)
         self.assertIn("fail-safe", doc)
 
@@ -318,3 +318,41 @@ class Issue37DocsSyncTest(unittest.TestCase):
 
     def test_context_agent_home_env_documented(self):
         self.assertIn("PI_CODING_AGENT_DIR", _read(DOCS / "governance.md"))
+
+
+class Issue38FixesTest(unittest.TestCase):
+    """issue #38: L2 完成判据文档、可观测性如实、原型键自有检查、状态短哈希、硬底档等待读数门。"""
+
+    def setUp(self):
+        self.gov = _read(DOCS / "governance.md")
+        self.ext = _read(EXT)
+
+    def test_l2_wait_uses_compaction_entry_not_current_state(self):
+        self.assertIn("当前态匹配", self.gov)
+        self.assertIn("agent_session.value", self.gov)
+        self.assertIn("idle 与 done 均视为可接收", self.gov)
+
+    def test_l2_settle_override_limitation_documented(self):
+        self.assertIn("不保证确认压缩完成", self.gov)
+
+    def test_reload_failure_observability_is_honest(self):
+        self.assertIn("异步拒绝由宿主", self.gov)
+        self.assertIn("不可观测", self.gov)
+
+    def test_two_reload_texts_sources_documented(self):
+        self.assertIn("renderReloadText(role)", self.gov)
+        self.assertIn("render_reload_msg(peer)", self.gov)
+
+    def test_prototype_keys_guarded_by_has_own_property(self):
+        self.assertIn("Object.prototype.hasOwnProperty.call(DEFAULT_CONFIG, k)", self.ext)
+
+    def test_state_file_short_hash_documented(self):
+        self.assertIn("短哈希后缀", self.gov)
+        self.assertIn("sha256", self.ext)
+
+    def test_backstop_waiting_new_reading_gate_documented(self):
+        self.assertIn("不再次触发硬底档", self.gov)
+        self.assertIn("if (s.awaitingNewReading) return", self.ext)
+
+    def test_reload_render_function_reused_in_wiring(self):
+        self.assertIn("pi.sendUserMessage(renderReloadText(role)", self.ext)

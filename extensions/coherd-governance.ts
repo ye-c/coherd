@@ -15,6 +15,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -155,7 +156,8 @@ export function parseConfig(text: string | null | undefined): { config: Governan
     return bad;
   }
   const obj = raw as Record<string, unknown>;
-  const unknownKeys = Object.keys(obj).filter((k) => !(k in DEFAULT_CONFIG));
+  // 自有属性检查（`in` 会放行 toString / constructor / __proto__ 等原型链键）
+  const unknownKeys = Object.keys(obj).filter((k) => !Object.prototype.hasOwnProperty.call(DEFAULT_CONFIG, k));
   if (unknownKeys.length > 0) {
     const bad = configError();
     bad.error = `governance.json 含未知配置键: ${unknownKeys.join(", ")}`;
@@ -202,10 +204,11 @@ export function governancePaths(home: string) {
   };
 }
 
-/** 每会话状态文件：sessionKey 安全化（防路径分隔符）+ 独立文件（多会话互不覆盖）。 */
+/** 每会话状态文件：sessionKey 安全化（防路径分隔符）+ 短哈希后缀（防截断/替换碰撞）+ 独立文件。 */
 export function stateFileFor(stateDir: string, sessionKey: string): string {
-  const safe = sessionKey.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "session";
-  return path.join(stateDir, `${safe}.json`);
+  const safe = sessionKey.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96) || "session";
+  const hash = crypto.createHash("sha256").update(sessionKey).digest("hex").slice(0, 8);
+  return path.join(stateDir, `${safe}-${hash}.json`);
 }
 
 /** 原子写文件（tmp + rename，不产生半写）；失败不抛（返回 false）。 */
@@ -383,6 +386,8 @@ export function evaluate(
   if (s.breakerOpen) return { state: s, action: { kind: "none" } };
   // 卡住不压：连续无进展（stuck）时不压缩（含硬底档与软档）；新进展后计数清零才恢复
   if (s.stuckCount >= config.stuckTurns) return { state: s, action: { kind: "none" } };
+  // 等待新读数期间（压缩刚完成、新请求读数未产生）不用旧读数再触发（含硬底档）
+  if (s.awaitingNewReading) return { state: s, action: { kind: "none" } };
   const pct = usage.percent;
   if (pct == null || usage.tokens == null) return { state: s, action: { kind: "none" } };
 
@@ -532,8 +537,8 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     pendingReload = null;
     try {
       const opts = reloadSendOptions(token.willRetry, ctx.isIdle());
-      // `<role>` 占位符替换为实际角色名（不残留字面占位符）
-      const ret = pi.sendUserMessage(RELOAD_TEXT.replace("<role>", role), opts) as unknown;
+      // 统一走 renderReloadText：`<role>` 占位符替换为实际角色名（不残留字面占位符）
+      const ret = pi.sendUserMessage(renderReloadText(role), opts) as unknown;
       const info = { willRetry: token.willRetry, mode: opts.deliverAs ?? "immediate" };
       if (ret && typeof (ret as Promise<void>).then === "function") {
         (ret as Promise<void>).then(

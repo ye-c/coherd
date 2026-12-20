@@ -19,7 +19,7 @@ L1 进程内自治理为主路径（`extensions/coherd-governance.ts`），本�
 from __future__ import annotations
 
 import json
-import subprocess
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -41,18 +41,24 @@ COMPACT_MSG = "/compact 会话治理：保留角色身份、在途任务、未�
 # 外部兜底同 peer 冷却分钟数（定义处 docs/governance.md §3 compactCooldownMinutes）
 COMPACT_COOLDOWN_MINUTES = 30
 
-# 第二条重载前等待对端空闲的有界超时（毫秒；定义处 docs/governance.md §8）
-COMPACT_WAIT_IDLE_TIMEOUT_MS = 30000
+# 第二条重载前确认对端压缩完成的有界超时（毫秒）与轮询间隔（定义处 docs/governance.md §8）
+COMPACT_WAIT_DONE_TIMEOUT_MS = 30000
+COMPACT_POLL_INTERVAL_S = 0.2
+# 检测到 compaction 条目后的极短宽限（秒）：让宿主完成事件派发并清压缩状态再投第二条
+COMPACT_CONFIRM_GRACE_S = 0.3
 
 # 角色词汇（用于把重载模板里的 <role> 替换为对端实际角色名）
 ROLE_WORDS = ("coordinator", "executor", "reviewer", "libero", "watcher", "led", "dev")
 
 
 def role_of(peer_agent: str | None) -> str | None:
-    """从对端 agent 名（如 w9-executor / w9-executor-2）取角色名；取不到返回 None。"""
+    """从对端 agent 名取角色名（**从末段往前**找角色词，避免工作区名含角色词误判）。
+
+    例：`w9-executor-2` → executor；`dev-executor` → executor（而非 dev）；取不到返回 None。
+    """
     if not peer_agent:
         return None
-    for part in peer_agent.split("-"):
+    for part in reversed(peer_agent.split("-")):
         if part in ROLE_WORDS:
             return part
     return None
@@ -63,32 +69,119 @@ def render_reload_msg(peer_agent: str | None) -> str:
     return RELOAD_MSG.replace("<role>", role_of(peer_agent) or "角色")
 
 
-def wait_peer_idle(
-    peer_agent: str, timeout_ms: int = COMPACT_WAIT_IDLE_TIMEOUT_MS
-) -> bool:
-    """等待对端 agent 回到空闲（宿主原语：`herdr agent wait <peer> --until idle`）。
-
-    有界超时；返回是否等到空闲（任何失败/超时都返回 False，不抛错）。
-    """
+def peer_session_path(peer_agent: str) -> str | None:
+    """从 herdr agent list 取对端 pi 会话记录文件路径（agent_session.value）；取不到 None。"""
+    sock = os.environ.get("HERDR_SOCKET_PATH")
+    if not sock:
+        return None
     try:
-        proc = subprocess.run(
-            [
-                "herdr",
-                "agent",
-                "wait",
-                peer_agent,
-                "--until",
-                "idle",
-                "--timeout",
-                str(timeout_ms),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout_ms / 1000 + 5,
-        )
-        return proc.returncode == 0
-    except (subprocess.SubprocessError, FileNotFoundError, OSError):
+        from .client import agent_list
+
+        agents = agent_list(sock)
+    except Exception:  # noqa: BLE001 — 任何异常都等于取不到路径
+        return None
+    for a in agents:
+        if isinstance(a, dict) and a.get("name") == peer_agent:
+            sess = a.get("agent_session")
+            if isinstance(sess, dict):
+                v = sess.get("value")
+                if isinstance(v, str) and v:
+                    return v
+    return None
+
+
+def _has_new_compaction_entry(session_path: str, start_offset: int) -> bool:
+    """会话 jsonl 在 start_offset 之后是否新增了 `type=compaction` 条目（只读新增段）。"""
+    try:
+        size = os.path.getsize(session_path)
+    except OSError:
         return False
+    offset = start_offset if start_offset <= size else 0
+    try:
+        with open(session_path, "rb") as f:
+            f.seek(offset)
+            data = f.read()
+    except OSError:
+        return False
+    for raw in data.decode("utf-8", errors="replace").splitlines():
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "compaction":
+            return True
+    return False
+
+
+def wait_compact_entry(
+    session_path: str | None,
+    start_offset: int = 0,
+    *,
+    timeout_ms: int = COMPACT_WAIT_DONE_TIMEOUT_MS,
+    poll_interval: float = COMPACT_POLL_INTERVAL_S,
+    grace_s: float = COMPACT_CONFIRM_GRACE_S,
+    now_fn: Callable[[], float] = time.monotonic,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> bool:
+    """等对端 pi 会话 jsonl 新增 `type=compaction` 条目（确定性压缩完成判据，有界超时）。
+
+    - 只看 `start_offset` 之后的新增段：发送前已有的旧 compaction 条目/旧 idle 状态都不算；
+    - 不看 agent 状态（idle / done 均可接收，不存在排除 done 的误超时）；
+    - 检测到条目后再睡极短宽限（`grace_s`，默认 0.3s）让宿主完成事件派发并清压缩状态；
+    - 无会话文件（非 pi / 无会话）或超时 → False（无法确认完成）。
+    """
+    if not session_path:
+        return False
+    deadline = now_fn() + timeout_ms / 1000.0
+    while True:
+        if _has_new_compaction_entry(session_path, start_offset):
+            if grace_s > 0:
+                sleep_fn(grace_s)
+            return True
+        remaining = deadline - now_fn()
+        if remaining <= 0:
+            return False
+        sleep_fn(min(poll_interval, remaining))
+
+
+def make_compact_done_waiter(
+    peer_agent: str,
+    *,
+    timeout_ms: int = COMPACT_WAIT_DONE_TIMEOUT_MS,
+    poll_interval: float = COMPACT_POLL_INTERVAL_S,
+    grace_s: float = COMPACT_CONFIRM_GRACE_S,
+    session_path_fn: Callable[[str], str | None] = peer_session_path,
+    now_fn: Callable[[], float] = time.monotonic,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> Callable[[str], bool]:
+    """构造「确认对端压缩完成」等待回调。
+
+    在 `/compact` 发送**前**记录对端会话文件当前大小作为偏移；回调被调用时只等该偏移之后
+    新增的 `type=compaction` 条目（有界超时）。无会话文件 → 回调立即 False（无法确认）。
+    """
+    session_path = session_path_fn(peer_agent)
+    start_offset = 0
+    if session_path:
+        try:
+            start_offset = os.path.getsize(session_path)
+        except OSError:
+            start_offset = 0
+
+    def _wait(_peer_agent: str) -> bool:
+        return wait_compact_entry(
+            session_path,
+            start_offset,
+            timeout_ms=timeout_ms,
+            poll_interval=poll_interval,
+            grace_s=grace_s,
+            now_fn=now_fn,
+            sleep_fn=sleep_fn,
+        )
+
+    return _wait
 
 
 def _state_file(config_home: Path | str | None = None) -> Path:
@@ -198,16 +291,16 @@ def run(
     sender: Sender = send_prompt,
     reload_msg: str | None = None,
     settle: float = 0.0,
-    wait_idle: Callable[[str], bool] | None = None,
+    wait_compact_done: Callable[[str], bool] | None = None,
 ) -> dict:
     """① 发 `/compact` ② 再发契约重载消息。两条独立投递，顺序不可换。
 
     - `focus`：摘要聚焦提示，缺省用 COMPACT_MSG 的默认提示。
     - `reload_msg`：重载文本；缺省按对端 agent 名渲染（`<role>` 替换为实际角色名）。
-    - `wait_idle`：等待对端空闲的原语（如宿主 `herdr agent wait`，有界超时）；提供时先等
-      对端回到空闲再投第二条；返回 False（超时/失败）→ 不投第二条，`timed_out=True`、
-      `ok=False`（不谎报成功）。
-    - `settle`：两次投递之间的间隔秒数（`--settle` 显式覆盖等待空闲时使用；缺省 0 = 不等）。
+    - `wait_compact_done`：确认对端压缩完成的回调（如 `make_compact_done_waiter`：等对端
+      会话 jsonl 新增 compaction 条目，有界超时）；提供时确认成功才投第二条；返回 False
+      （超时/无法确认）→ 不投第二条，`timed_out=True`、`ok=False`（不谎报成功）。
+    - `settle`：两次投递之间的间隔秒数（`--settle` 显式覆盖：固定等待，不保证确认完成）。
     - 返回两次投递的 accepted 状态，`ok` 表示两条都被收下。
     """
     if reload_msg is None:
@@ -218,8 +311,8 @@ def run(
     accepted_reload = False
     timed_out = False
     if accepted_compact:
-        if wait_idle is not None:
-            if not wait_idle(peer_agent):
+        if wait_compact_done is not None:
+            if not wait_compact_done(peer_agent):
                 timed_out = True
         if not timed_out:
             if settle > 0:
