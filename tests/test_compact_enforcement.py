@@ -124,11 +124,46 @@ class IdleCriterionTest(unittest.TestCase):
         self.assertIsNotNone(reason)
         self.assertIn("fail-safe", reason)
 
-    def test_ws_derivation_prefers_env_then_peer_prefix(self):
-        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": "W0"}):
-            self.assertEqual("w0", C._ws_from_peer_or_env("w9-executor"))
-        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": ""}):
-            self.assertEqual("w9", C._ws_from_peer_or_env("w9-executor"))
+    def test_ws_from_peer_forms(self):
+        self.assertEqual("wez", C.ws_from_peer("wez-executor"))
+        self.assertEqual("w1-x", C.ws_from_peer("w1-x-executor-2"))
+        self.assertEqual("dev", C.ws_from_peer("dev-executor"))
+        self.assertEqual("wez", C.ws_from_peer("wez-coordinator"))
+        self.assertIsNone(C.ws_from_peer("executor"))
+        self.assertIsNone(C.ws_from_peer("weird-name"))
+
+    def test_peer_ws_beats_env_and_explicit(self):
+        # 跨 ws 修正：环境/调用方 ws 不得覆盖对端 ws（反向注入 env 优先 → 本用例转红）
+        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": "WEY"}):
+            self.assertEqual("wez", C._ws_from_peer_or_env("wez-executor", ws="wey"))
+
+    def test_env_and_explicit_fallback_when_no_peer_ws(self):
+        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": "WEY"}):
+            self.assertEqual("wey", C._ws_from_peer_or_env("weird-name"))
+            self.assertEqual("w1", C._ws_from_peer_or_env("weird-name", ws="w1"))
+
+    def test_cross_ws_checks_target_ws_not_caller(self):
+        # env 调用方=wey（干净），目标对端 wez 最新有 pending → 拒绝
+        _tracker(self.sessions / "wey-20261220000000-1", "wey-20261220000000-1", "done")
+        _tracker(self.sessions / "wez-20261220000000-1", "wez-20261220000000-1", "pending")
+        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": "wey"}):
+            reason = C.check_allowed("wez-executor", sessions_dir=self.sessions, config_home=self.home)
+        self.assertIsNotNone(reason)
+        self.assertIn("pending/active", reason)
+
+    def test_cross_ws_ignores_caller_ws_residue(self):
+        # 调用方 wey 最新有在途，但目标 wez 干净 → 放行（不查调用方 ws）
+        _tracker(self.sessions / "wey-20261220000000-1", "wey-20261220000000-1", "pending")
+        _tracker(self.sessions / "wez-20261220000000-1", "wez-20261220000000-1", "done")
+        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": "wey"}):
+            self.assertIsNone(C.check_allowed("wez-executor", sessions_dir=self.sessions, config_home=self.home))
+
+    def test_cross_ws_old_session_residue_ignored(self):
+        _tracker(self.sessions / "wez-20260101000000-1", "wez-20260101000000-1", "active")
+        _tracker(self.sessions / "wez-20261220000000-1", "wez-20261220000000-1", "done")
+        _tracker(self.sessions / "wey-20261220000000-1", "wey-20261220000000-1", "done")
+        with mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": "wey"}):
+            self.assertIsNone(C.check_allowed("wez-executor", sessions_dir=self.sessions, config_home=self.home))
 
     def test_refuses_when_inflight_without_force(self):
         _tracker(self.sessions / "w9-1", "w9-1", "active")
@@ -218,6 +253,10 @@ class CliEnforcementTest(unittest.TestCase):
         ):
             p.start()
             self.addCleanup(p.stop)
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.sess_file = Path(self._tmp.name) / "sess.jsonl"
+        self.sess_file.write_text("", encoding="utf-8")
 
     def test_refusal_exits_nonzero_and_does_not_send(self):
         with mock.patch.object(C, "check_allowed", return_value="有在途任务") as chk, mock.patch.object(
@@ -227,12 +266,12 @@ class CliEnforcementTest(unittest.TestCase):
         self.assertNotEqual(0, res.exit_code)
         self.assertIn("有在途任务", res.output)
         run.assert_not_called()
-        chk.assert_called_once_with("w9-executor", force=False, ws=None)
+        chk.assert_called_once_with("w9-executor", force=False)
 
     def test_ok_records_cooldown(self):
         fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
-            C, "peer_session_path", return_value="/tmp/s.jsonl"
+            C, "peer_session_path", return_value=str(self.sess_file)
         ), mock.patch.object(
             C, "make_compact_done_waiter", return_value=lambda peer: True
         ), mock.patch.object(C, "run", return_value=fake), mock.patch.object(
@@ -245,7 +284,7 @@ class CliEnforcementTest(unittest.TestCase):
     def test_not_ok_does_not_record_cooldown(self):
         fake = {"ok": False, "accepted_compact": True, "accepted_reload": False}
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
-            C, "peer_session_path", return_value="/tmp/s.jsonl"
+            C, "peer_session_path", return_value=str(self.sess_file)
         ), mock.patch.object(
             C, "make_compact_done_waiter", return_value=lambda peer: True
         ), mock.patch.object(C, "run", return_value=fake), mock.patch.object(C, "record_compact") as rec:
@@ -261,7 +300,7 @@ class CliEnforcementTest(unittest.TestCase):
         fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
         with mock.patch.object(T, "SESSIONS_DIR", sessions), mock.patch.object(
             T, "CONFIG_HOME", Path(_tmp.name) / "cfg"
-        ), mock.patch.object(C, "peer_session_path", return_value="/tmp/s.jsonl"), mock.patch.object(
+        ), mock.patch.object(C, "peer_session_path", return_value=str(self.sess_file)), mock.patch.object(
             C, "make_compact_done_waiter", return_value=lambda peer: True
         ), mock.patch.object(C, "run", return_value=fake), mock.patch.object(C, "record_compact") as rec:
             res = self._invoke(["w9-executor", "--force"])
@@ -582,12 +621,16 @@ class CliWaitAndForceTest(unittest.TestCase):
         ):
             p.start()
             self.addCleanup(p.stop)
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.sess_file = Path(self._tmp.name) / "sess.jsonl"
+        self.sess_file.write_text("", encoding="utf-8")
 
     def test_default_prechecks_path_and_passes_waiter(self):
         fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
         sentinel = lambda peer: True  # noqa: E731
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
-            C, "peer_session_path", return_value="/tmp/s.jsonl"
+            C, "peer_session_path", return_value=str(self.sess_file)
         ) as pre, mock.patch.object(
             C, "make_compact_done_waiter", return_value=sentinel
         ), mock.patch.object(C, "run", return_value=fake) as run, mock.patch.object(C, "record_compact"):
@@ -604,15 +647,29 @@ class CliWaitAndForceTest(unittest.TestCase):
         self.assertNotEqual(0, res.exit_code)
         run.assert_not_called()  # 发送前预检失败：绝不先发 /compact
         rec.assert_not_called()
-        self.assertIn("无法取得对端 pi 会话记录路径", res.output)
+        self.assertIn("无法取得或读取对端 pi 会话记录文件", res.output)
         self.assertIn("未发送", res.output)
         self.assertIn("--settle", res.output)
+        self.assertNotIn("超时", res.output)
+
+    def test_precheck_getsize_failure_does_not_send(self):
+        # 路径存在但文件不存在/不可取大小（getsize 抛 OSError）→ 发送前拒绝，不调 run
+        missing = str(Path(self._tmp.name) / "missing-sess.jsonl")
+        with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
+            C, "peer_session_path", return_value=missing
+        ), mock.patch.object(C, "run") as run, mock.patch.object(C, "record_compact") as rec:
+            res = self._invoke(["w9-executor"])
+        self.assertNotEqual(0, res.exit_code)
+        run.assert_not_called()
+        rec.assert_not_called()
+        self.assertIn("无法取得或读取对端 pi 会话记录文件", res.output)
+        self.assertIn("未发送", res.output)
         self.assertNotIn("超时", res.output)
 
     def test_timeout_exits_nonzero_and_does_not_record(self):
         fake = {"ok": False, "accepted_compact": True, "accepted_reload": False, "timed_out": True}
         with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
-            C, "peer_session_path", return_value="/tmp/s.jsonl"
+            C, "peer_session_path", return_value=str(self.sess_file)
         ), mock.patch.object(
             C, "make_compact_done_waiter", return_value=lambda peer: False
         ), mock.patch.object(C, "run", return_value=fake), mock.patch.object(C, "record_compact") as rec:

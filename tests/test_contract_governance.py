@@ -279,9 +279,6 @@ class InstallAndCheckEntryTest(unittest.TestCase):
         self.assertIn("docs/governance.md", _read(agents))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Issue37DocsSyncTest(unittest.TestCase):
     """issue #37: L1/L2 边界口径、激活如实、L2 完成确认/fail-safe/force 标记。"""
@@ -370,19 +367,45 @@ class Issue39FixesTest(unittest.TestCase):
         self.compact = _read(REPO / "src" / "coherd" / "compact.py")
 
     def test_scope_phrase_in_contract(self):
-        self.assertIn("当前 workspace 当前会话目录", self.contract)
+        self.assertIn("对端所在 workspace", self.contract)
 
     def test_scope_phrase_in_coordinator(self):
-        self.assertIn("当前 workspace 当前会话目录", self.coord)
+        self.assertIn("对端所在 workspace", self.coord)
 
     def test_scope_phrase_in_token_control(self):
-        self.assertIn("当前 workspace 当前会话目录", self.tok)
+        self.assertIn("对端所在 workspace", self.tok)
 
     def test_scope_phrase_in_governance_doc(self):
-        self.assertIn("当前 workspace 当前", self.gov)
+        self.assertIn("对端所在 workspace", self.gov)
 
     def test_scope_phrase_in_compact_source(self):
-        self.assertIn("当前 workspace 当前会话目录", self.compact)
+        self.assertIn("对端所在 workspace", self.compact)
+
+    def test_no_current_workspace_ambiguity(self):
+        for name, doc in (
+            ("CONTRACT", self.contract),
+            ("coordinator", self.coord),
+            ("token-control", self.tok),
+            ("governance", self.gov),
+            ("compact.py", self.compact),
+        ):
+            with self.subTest(doc=name):
+                self.assertNotIn("当前 workspace 当前会话目录", doc)
+
+    def test_governance_scope_narrower_than_task_list(self):
+        self.assertIn("更窄", self.gov)
+        self.assertIn("最新会话目录", self.gov)
+        self.assertNotIn("口径一致", self.gov)
+
+    def test_compact_source_no_task_list_consistency_claim(self):
+        self.assertNotIn("口径一致", self.compact)
+
+    def test_target_ws_precedence_documented(self):
+        self.assertIn("对端名派生优先", self.gov)
+        self.assertIn("不得覆盖对端 ws", self.gov)
+
+    def test_getsize_precheck_documented(self):
+        self.assertIn("可读/可取大小", self.gov)
 
     def test_no_whole_table_wording_in_docs(self):
         for name, doc in (
@@ -421,7 +444,7 @@ class Issue39FixesTest(unittest.TestCase):
 
     def test_precheck_before_send_documented(self):
         self.assertIn("路径预检（发送前）", self.gov)
-        self.assertIn("无法取得对端 pi 会话记录路径（未发送 /compact）", self.gov)
+        self.assertIn("无法取得或读取对端 pi 会话记录文件（未发送 /compact）", self.gov)
 
     def test_no_socket_fallback_to_herdr_cli_documented(self):
         self.assertIn("回退宿主 `herdr agent list` CLI", self.gov)
@@ -438,4 +461,7 @@ class Issue39FixesTest(unittest.TestCase):
         self.assertNotIn("等对端空闲后再投重载", self.cli)
 
     def test_cli_precheck_message_present(self):
-        self.assertIn("无法取得对端 pi 会话记录路径（未发送 /compact）", self.cli)
+        self.assertIn("无法取得或读取对端 pi 会话记录文件", self.cli)
+
+if __name__ == "__main__":
+    unittest.main()

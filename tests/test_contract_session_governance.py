@@ -47,9 +47,10 @@ class ContractClauseTest(unittest.TestCase):
         self.assertNotIn("standby", C.RELOAD_MSG)
 
     def test_l2_idle_criterion_scoped_to_current_session(self):
-        """issue #39: 空闲判据范围 = 当前 workspace 当前会话目录（非全表）。"""
+        """issue #40: 空闲判据范围 = 对端所在 workspace 最新会话目录（非全表）。"""
         doc = _read_rel("roles", "CONTRACT.md")
-        self.assertIn("当前 workspace 当前会话目录", doc)
+        self.assertIn("对端所在 workspace", doc)
+        self.assertIn("最新会话目录", doc)
         self.assertNotIn("全表", doc)
 
 

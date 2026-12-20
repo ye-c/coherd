@@ -11,7 +11,7 @@
   封进 CLI 就无需为会话治理在契约里开一个「直调 herdr」的口子——通道仍唯一。
 
 L1 进程内自治理为主路径（`extensions/coherd-governance.ts`），本模块是 L2 兜底：
-命令层强制空闲判据（当前 workspace 当前会话目录任务进度无 pending/active，或用户显式 --force）与同 peer 冷却
+命令层强制空闲判据（对端所在 workspace（由对端名派生）最新会话目录任务进度无 pending/active，或用户显式 --force）与同 peer 冷却
 （记录落 `~/.config/coherd/governance/compact-state.json`）；数值与判据定义处见 docs/governance.md。
 本条属于 §12「一次性运维动作」：不产生工作区 diff，只治理 peer 进程自身的上下文。
 """
@@ -247,8 +247,27 @@ def _state_file(config_home: Path | str | None = None) -> Path:
     return root / "governance" / "compact-state.json"
 
 
+def ws_from_peer(peer_agent: str | None) -> str | None:
+    """从对端 agent 名派生目标 workspace 短号（协议 `${ws}-<role>[-<n>]`，ws 可含 `-`）。
+
+    从右找角色词（同 role_of 逆序逻辑）定位其下标 i；ws = 角色词左侧部分（`-` 连接）。
+    例：`wez-executor` → wez；`w1-x-executor-2` → w1-x；`dev-executor` → dev；
+    无角色词或无 ws 前缀（角色词在首位 / 仅有角色名）→ None。
+    """
+    if not peer_agent:
+        return None
+    parts = peer_agent.split("-")
+    for i in range(len(parts) - 1, -1, -1):
+        if parts[i] in ROLE_WORDS:
+            return "-".join(parts[:i]).lower() or None
+    return None
+
+
 def _ws_from_peer_or_env(peer_agent: str | None, ws: str | None = None) -> str | None:
-    """定位当前 workspace 短号：显式 ws > HERDR_WORKSPACE_ID 小写 > 对端名前缀。"""
+    """目标 ws：对端名派生优先（env/显式 ws 仅作无法派生时回退，不得覆盖对端 ws）。"""
+    peer_ws = ws_from_peer(peer_agent)
+    if peer_ws:
+        return peer_ws
     raw = ws or os.environ.get("HERDR_WORKSPACE_ID", "") or (peer_agent or "").split("-")[0]
     raw = raw.strip().lower()
     return raw or None
@@ -257,11 +276,11 @@ def _ws_from_peer_or_env(peer_agent: str | None, ws: str | None = None) -> str |
 def has_inflight_tasks(
     sessions_dir: Path | str | None = None, ws: str | None = None
 ) -> bool:
-    """空闲判据：**当前 workspace 当前（最新）会话目录**的任务进度是否仍有 pending/active。
+    """空闲判据：**对端所在 workspace（由对端名派生）最新会话目录**的任务进度是否仍有 pending/active。
 
-    范围收敛到当前 ws 最新 session 目录（与 `coherd task list` 缺省作用域口径一致）：
-    其他 ws / 本 ws 历史旧 session 的残留不计；无当前会话目录 → 视为无在途。
-    `ws` 缺省由 HERDR_WORKSPACE_ID 派生；仍缺（直接调用未传 ws）则保守回退全局扫描。
+    范围仅该 ws 最新 session 目录，**比 `coherd task list --ws <ws>`（扫描该 ws 全部 session）更窄**：
+    其他 ws 与同 ws 旧 session 的残留**不计**（task list 仍会显示）；无该会话目录 → 视为无在途。
+    `ws` 应由调用方经 `_ws_from_peer_or_env` 派生（对端名优先）；仍缺则保守回退全局扫描。
     **解析/读取失败 fail-safe**：损坏的 tracker 不得当作「无在途」放行，一律视为阻断
     （返回 True，除非用户 --force）。
     """
@@ -348,15 +367,16 @@ def check_allowed(
     """外部兜底命令层检查：返回拒绝原因（None = 放行）。
 
     - `force=True`（用户显式触发）→ 越过空闲判据与冷却检查；
-    - 否则先查**当前 workspace 当前（最新）会话目录**的任务进度（有在途 → 拒），
-      再查同 peer 冷却（窗口内 → 拒）；ws 缺省由 HERDR_WORKSPACE_ID / 对端名前缀派生。
+    - 否则先查**对端所在 workspace（由对端名派生）最新会话目录**的任务进度（有在途 → 拒；
+      比 `coherd task list` 扫描该 ws 全部 session 更窄、旧 session 残留不计），
+      再查同 peer 冷却（窗口内 → 拒）；ws 对端名派生优先，env/显式 ws 仅回退。
     """
     if force:
         return None
     ws_norm = _ws_from_peer_or_env(peer_agent, ws)
     if has_inflight_tasks(sessions_dir, ws_norm):
         return (
-            "当前 workspace 当前会话目录的任务进度列表仍有 pending/active 任务或存在无法解析的任务记录"
+            "对端所在 workspace 最新会话目录的任务进度列表仍有 pending/active 任务或存在无法解析的任务记录"
             "（空闲判据不满足/fail-safe 阻断）；等闭环后重试，或由用户显式加 --force 越过"
         )
     if in_cooldown(peer_agent, config_home=config_home, now=now):

@@ -6,6 +6,7 @@
     PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests -q
 """
 
+import ast
 import unittest
 from pathlib import Path
 
@@ -284,9 +285,6 @@ class WatcherMarkerInjectionTest(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WatcherIssue37Test(unittest.TestCase):
     """issue #37: 两读上限限集群侧、上下文读数方式、SCP 仓库标识、字段与冷却持久化。"""
@@ -355,3 +353,31 @@ class WatcherIssue38Test(unittest.TestCase):
         self.assertIn("本地路径型", self.doc)
         self.assertIn("/srv/git/Team/Repo.git", self.doc)
         self.assertIn("`team__repo`", self.doc)
+
+
+class MainGuardPlacementTest(unittest.TestCase):
+    """issue #40: 守护测试 main 块必须在文件末尾（全部测试类之后），否则直跑漏收集新类。"""
+
+    def _main_after_last_class(self, filename: str):
+        path = Path(__file__).resolve().parent / filename
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        class_lines = [n.lineno for n in tree.body if isinstance(n, ast.ClassDef)]
+        main_lines = [
+            n.lineno
+            for n in tree.body
+            if isinstance(n, ast.If) and "__name__" in ast.dump(n.test)
+        ]
+        self.assertTrue(main_lines, f"{filename}: 缺 __main__ 入口")
+        self.assertGreater(
+            min(main_lines), max(class_lines), f"{filename}: main 块位于测试类之前"
+        )
+
+    def test_test_contract_governance_main_at_end(self):
+        self._main_after_last_class("test_contract_governance.py")
+
+    def test_test_contract_watcher_main_at_end(self):
+        self._main_after_last_class("test_contract_watcher.py")
+
+
+if __name__ == "__main__":
+    unittest.main()

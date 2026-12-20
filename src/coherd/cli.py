@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -192,18 +193,19 @@ def compact_cmd(
 
     `/compact <文本>` 的文本只是摘要聚焦提示，不会让对端压缩后去读契约（pi docs/compaction.md），
     故必须拆成两条。封装在 CLI 内，peer 通信通道仍唯一（CONTRACT §2），无需契约开直调 herdr 的口子。
-    默认强制空闲判据（当前 workspace 当前会话目录任务进度无 pending/active）与同 peer 冷却
-    （定义处 docs/governance.md），`--force` 仅用户显式触发可越过。属 §12 一次性运维动作：
-    不产生工作区 diff。
+    默认强制空闲判据（对端所在 workspace（由对端名派生）最新会话目录任务进度无 pending/active，
+    比 task list 扫描该 ws 全部 session 更窄、旧 session 残留不计）与同 peer 冷却（定义处
+    docs/governance.md），`--force` 仅用户显式触发可越过。属 §12 一次性运维动作：不产生工作区 diff。
     """
     known = _push.known_peers()
-    ws = _push.ws_from_env()
-    if known and ws and peer_agent.startswith(f"{ws}-") and peer_agent not in known:
+    env_ws = _push.ws_from_env()
+    if known and env_ws and peer_agent.startswith(f"{env_ws}-") and peer_agent not in known:
         _fatal(
             f"未知 peer agent: {peer_agent!r}（不在 herdr agent list 中）"
             " — 用 `herdr agent list` 查全名，本次未投递"
         )
-    reason = _compact.check_allowed(peer_agent, force=force, ws=ws)
+    # 空闲判据 ws 由对端名派生优先（_ws_from_peer_or_env），不传调用方 env ws（跨 ws 修正）
+    reason = _compact.check_allowed(peer_agent, force=force)
     if reason:
         _fatal(f"[compact] 拒绝：{reason}")
     if settle is None:
@@ -211,10 +213,16 @@ def compact_cmd(
         # 取不到则**不发送**第一条（避免已压未重载的半程状态）；有路径再投 /compact 并
         # 确认真实压缩完成（对端 pi 会话 jsonl 新增 compaction 条目，有界超时）后投第二条
         session_path = _compact.peer_session_path(peer_agent)
-        if not session_path:
+        # 预检要能记录起始偏移：路径非空 + 文件大小可取（getsize 成功）；否则发送前拒绝，
+        # 避免「已发 /compact 未发重载」半程状态与误称超时
+        try:
+            if not session_path:
+                raise OSError("no session path")
+            os.path.getsize(session_path)
+        except OSError:
             _fatal(
-                f"[compact] 无法取得对端 pi 会话记录路径（未发送 /compact）：{peer_agent} "
-                "非 pi 会话 / 无会话记录文件，或 herdr agent 查询失败；"
+                f"[compact] 无法取得或读取对端 pi 会话记录文件（未发送 /compact）：{peer_agent} "
+                "非 pi 会话 / 无会话记录文件 / 文件不可读或大小不可取，或 herdr agent 查询失败；"
                 "可加 --settle <秒> 显式覆盖确认等待（固定 sleep，不保证确认压缩完成）"
             )
         r = _compact.run(
