@@ -284,7 +284,7 @@ if __name__ == "__main__":
 
 
 class Issue37DocsSyncTest(unittest.TestCase):
-    """issue #37: L1/L2 边界口径、激活如实、L2 等待空闲/fail-safe/force 标记。"""
+    """issue #37: L1/L2 边界口径、激活如实、L2 完成确认/fail-safe/force 标记。"""
 
     def test_contract_l1_gate_excludes_global_tracker(self):
         doc = _contract()
@@ -305,10 +305,10 @@ class Issue37DocsSyncTest(unittest.TestCase):
         self.assertIn("不校验该会话是否加载过角色契约", doc)
         self.assertIn("命名巧合", doc)
 
-    def test_l2_wait_idle_default_and_fail_safe_documented(self):
+    def test_l2_wait_completion_default_and_fail_safe_documented(self):
         doc = _read(DOCS / "governance.md")
         self.assertIn("type=compaction", doc)
-        self.assertIn("30000 ms", doc)
+        self.assertIn("90000 ms", doc)
         self.assertIn("fail-safe", doc)
 
     def test_l2_force_marker_and_reload_render_documented(self):
@@ -356,3 +356,86 @@ class Issue38FixesTest(unittest.TestCase):
 
     def test_reload_render_function_reused_in_wiring(self):
         self.assertIn("pi.sendUserMessage(renderReloadText(role)", self.ext)
+
+
+class Issue39FixesTest(unittest.TestCase):
+    """issue #39: 截断/预检/增量/90s/空闲判据范围收敛/旧状态不迁移/文档自洽。"""
+
+    def setUp(self):
+        self.gov = _read(DOCS / "governance.md")
+        self.contract = _read(ROLES / "CONTRACT.md")
+        self.coord = _read(ROLES / "coordinator.md")
+        self.tok = _read(DOCS / "token-control.md")
+        self.cli = _read(REPO / "src" / "coherd" / "cli.py")
+        self.compact = _read(REPO / "src" / "coherd" / "compact.py")
+
+    def test_scope_phrase_in_contract(self):
+        self.assertIn("当前 workspace 当前会话目录", self.contract)
+
+    def test_scope_phrase_in_coordinator(self):
+        self.assertIn("当前 workspace 当前会话目录", self.coord)
+
+    def test_scope_phrase_in_token_control(self):
+        self.assertIn("当前 workspace 当前会话目录", self.tok)
+
+    def test_scope_phrase_in_governance_doc(self):
+        self.assertIn("当前 workspace 当前", self.gov)
+
+    def test_scope_phrase_in_compact_source(self):
+        self.assertIn("当前 workspace 当前会话目录", self.compact)
+
+    def test_no_whole_table_wording_in_docs(self):
+        for name, doc in (
+            ("CONTRACT", self.contract),
+            ("coordinator", self.coord),
+            ("token-control", self.tok),
+            ("governance", self.gov),
+            ("compact.py", self.compact),
+        ):
+            with self.subTest(doc=name):
+                self.assertNotIn("全表", doc)
+                self.assertNotIn("全局任务进度列表", doc)
+
+    def test_default_timeout_90s_documented(self):
+        self.assertIn("90000 ms", self.gov)
+        self.assertNotIn("30000 ms", self.gov)
+
+    def test_timeout_may_still_complete_documented(self):
+        self.assertIn("超时后压缩可能仍会完成", self.gov)
+
+    def test_wait_boundaries_three_legal_ways(self):
+        self.assertIn("三类合法方式", self.gov)
+        self.assertNotIn("需等待边界只允许宿主等待空闲原语或用户直接触发", self.gov)
+
+    def test_truncation_unconfirmed_documented(self):
+        self.assertIn("截断即无法确认", self.gov)
+        self.assertIn("不回退文件头重扫", self.gov)
+
+    def test_incremental_scan_documented(self):
+        self.assertIn("增量读取", self.gov)
+        self.assertIn("半行留待下轮续读", self.gov)
+
+    def test_grace_is_empirical_and_budget_bounded_documented(self):
+        self.assertIn("经验值", self.gov)
+        self.assertIn("宽限受剩余超时预算截断", self.gov)
+
+    def test_precheck_before_send_documented(self):
+        self.assertIn("路径预检（发送前）", self.gov)
+        self.assertIn("无法取得对端 pi 会话记录路径（未发送 /compact）", self.gov)
+
+    def test_no_socket_fallback_to_herdr_cli_documented(self):
+        self.assertIn("回退宿主 `herdr agent list` CLI", self.gov)
+
+    def test_timeout_message_distinct_from_precheck_documented(self):
+        self.assertIn("与「已发送但超时」区分", self.gov)
+        self.assertIn("未确认对端压缩完成", self.cli)
+
+    def test_old_state_not_migrated_documented(self):
+        self.assertIn("旧状态文件不迁移", self.gov)
+
+    def test_cli_settle_help_consistent(self):
+        self.assertIn("不保证确认压缩完成", self.cli)
+        self.assertNotIn("等对端空闲后再投重载", self.cli)
+
+    def test_cli_precheck_message_present(self):
+        self.assertIn("无法取得对端 pi 会话记录路径（未发送 /compact）", self.cli)

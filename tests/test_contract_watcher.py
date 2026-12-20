@@ -347,6 +347,10 @@ class WatcherIssue38Test(unittest.TestCase):
         self.assertIn("巡检最小间隔", self.doc)
         self.assertNotIn("巡检频率下限", self.doc)
 
+    def test_min_interval_wording_unified(self):
+        self.assertIn("不受最小间隔约束", self.doc)
+        self.assertNotIn("间隔下限", self.doc)
+
     def test_local_path_remote_classified(self):
         self.assertIn("本地路径型", self.doc)
         self.assertIn("/srv/git/Team/Repo.git", self.doc)

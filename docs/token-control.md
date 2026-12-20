@@ -51,7 +51,7 @@ coherd compact <peer>
 
 - **为什么必须两条消息**：pi 的 `/compact [instructions]` 中 instructions 只**聚焦摘要内容**，不是压缩后的后续指令（pi `docs/compaction.md`）。故 `/compact 重载契约` 只会在摘要里留下「契约」字样，**不会**让对端压缩完去读契约文件。`coherd compact` 内部拆为两条独立投递：先 `/compact`，压缩后再发一条普通消息让其重读 `~/.config/coherd/CONTRACT.md` 与本角色 `.md`。重载消息**不再要求对端上报 standby**（与启动握手分离，仅重读契约后转 idle）。
 - **为什么不直调 herdr**：peer 通信唯一合法通道是 `coherd feedback` / `coherd notify`（CONTRACT §2）。把 `/compact` 封在 CLI 里，通道仍唯一，无需为会话治理在契约里开一个直调 `herdr agent prompt` 的口子。
-- **命令层强制**：`coherd compact` 默认查全局任务进度列表是否无 `pending`/`active`（空闲判据）与同 peer 冷却，不满足拒绝；`--force` 仅用户显式触发可越过。
+- **命令层强制**：`coherd compact` 默认查当前 workspace 当前会话目录任务进度是否无 `pending`/`active`（空闲判据；旧 ws / 旧 session 残留不计）与同 peer 冷却，不满足拒绝；`--force` 仅用户显式触发可越过。
 - **自动治理为主（L1）**：进程内自动治理扩展在安全边界按阈值自动压缩并主动重读契约（默认数值/配置/启停/退化见 `docs/governance.md` 定义处）；`coherd compact` 是外部兜底（L2）。
 - **L2 兜底的盲区**：本动作靠 coordinator 回合触发。事件驱动无人值守时（交付后无新回合）**不会触发**，该盲区由 L1 进程内自治理覆盖（对端未启用扩展时退化为仅 L2/L0）。
 

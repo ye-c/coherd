@@ -46,6 +46,12 @@ class ContractClauseTest(unittest.TestCase):
         """会话治理重载与启动握手分离：RELOAD_MSG 不再要求上报 standby。"""
         self.assertNotIn("standby", C.RELOAD_MSG)
 
+    def test_l2_idle_criterion_scoped_to_current_session(self):
+        """issue #39: 空闲判据范围 = 当前 workspace 当前会话目录（非全表）。"""
+        doc = _read_rel("roles", "CONTRACT.md")
+        self.assertIn("当前 workspace 当前会话目录", doc)
+        self.assertNotIn("全表", doc)
+
 
 class CoordinatorDetailTest(unittest.TestCase):
     """coordinator.md：执行细节在，且通道唯一（不放开 herdr 直调）。"""

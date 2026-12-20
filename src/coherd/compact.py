@@ -11,7 +11,7 @@
   封进 CLI 就无需为会话治理在契约里开一个「直调 herdr」的口子——通道仍唯一。
 
 L1 进程内自治理为主路径（`extensions/coherd-governance.ts`），本模块是 L2 兜底：
-命令层强制空闲判据（全局任务进度列表无 pending/active，或用户显式 --force）与同 peer 冷却
+命令层强制空闲判据（当前 workspace 当前会话目录任务进度无 pending/active，或用户显式 --force）与同 peer 冷却
 （记录落 `~/.config/coherd/governance/compact-state.json`）；数值与判据定义处见 docs/governance.md。
 本条属于 §12「一次性运维动作」：不产生工作区 diff，只治理 peer 进程自身的上下文。
 """
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -42,7 +43,7 @@ COMPACT_MSG = "/compact 会话治理：保留角色身份、在途任务、未�
 COMPACT_COOLDOWN_MINUTES = 30
 
 # 第二条重载前确认对端压缩完成的有界超时（毫秒）与轮询间隔（定义处 docs/governance.md §8）
-COMPACT_WAIT_DONE_TIMEOUT_MS = 30000
+COMPACT_WAIT_DONE_TIMEOUT_MS = 90000
 COMPACT_POLL_INTERVAL_S = 0.2
 # 检测到 compaction 条目后的极短宽限（秒）：让宿主完成事件派发并清压缩状态再投第二条
 COMPACT_CONFIRM_GRACE_S = 0.3
@@ -69,41 +70,88 @@ def render_reload_msg(peer_agent: str | None) -> str:
     return RELOAD_MSG.replace("<role>", role_of(peer_agent) or "角色")
 
 
-def peer_session_path(peer_agent: str) -> str | None:
-    """从 herdr agent list 取对端 pi 会话记录文件路径（agent_session.value）；取不到 None。"""
-    sock = os.environ.get("HERDR_SOCKET_PATH")
-    if not sock:
-        return None
-    try:
-        from .client import agent_list
-
-        agents = agent_list(sock)
-    except Exception:  # noqa: BLE001 — 任何异常都等于取不到路径
-        return None
+def _pi_session_value(agents: list, peer_agent: str) -> str | None:
+    """从 agents 列表定位对端并取 pi 会话记录路径；非 pi 类型一律不认（避免白等超时）。"""
     for a in agents:
-        if isinstance(a, dict) and a.get("name") == peer_agent:
-            sess = a.get("agent_session")
-            if isinstance(sess, dict):
-                v = sess.get("value")
-                if isinstance(v, str) and v:
-                    return v
+        if not (isinstance(a, dict) and a.get("name") == peer_agent):
+            continue
+        sess = a.get("agent_session")
+        if not isinstance(sess, dict):
+            return None
+        agent_type = sess.get("agent") or a.get("agent") or sess.get("kind") or a.get("kind")
+        if agent_type != "pi":
+            return None
+        v = sess.get("value")
+        return v if isinstance(v, str) and v else None
     return None
 
 
-def _has_new_compaction_entry(session_path: str, start_offset: int) -> bool:
-    """会话 jsonl 在 start_offset 之后是否新增了 `type=compaction` 条目（只读新增段）。"""
+def _agent_list_via_cli() -> list:
+    """无 HERDR_SOCKET_PATH 时回退宿主 CLI：`herdr agent list`（{"result":{"agents":[...]}}）。"""
+    try:
+        proc = subprocess.run(
+            ["herdr", "agent", "list"], capture_output=True, text=True, timeout=10
+        )
+        if proc.returncode != 0:
+            return []
+        raw = json.loads(proc.stdout or "{}")
+    except Exception:  # noqa: BLE001 — 任何异常都等于取不到名单
+        return []
+    if not isinstance(raw, dict):
+        return []
+    return (raw.get("result") or {}).get("agents") or []
+
+
+def peer_session_path(peer_agent: str) -> str | None:
+    """取对端 pi 会话记录文件路径（agent_session.value）；仅接受 pi 类型会话，取不到 None。
+
+    有 `HERDR_SOCKET_PATH` → 直连 agent.list；无该 env（普通 shell 调用 L2）→ 回退
+    `herdr agent list` CLI 查询（取不到/非 pi → None，由调用方发送前预检拒绝）。
+    """
+    sock = os.environ.get("HERDR_SOCKET_PATH")
+    if sock:
+        try:
+            from .client import agent_list
+
+            agents = agent_list(sock)
+        except Exception:  # noqa: BLE001 — 任何异常都等于取不到路径
+            return None
+    else:
+        agents = _agent_list_via_cli()
+    return _pi_session_value(agents, peer_agent)
+
+
+def _scan_compaction(
+    session_path: str, start_offset: int, scan_pos: int
+) -> tuple[bool, int, bool]:
+    """增量扫描 start_offset 之后新增段的 `type=compaction` 条目。
+
+    返回 `(found, next_scan_pos, ok)`：仅读取上次已消费完整行之后的新字节，末尾不完整
+    半行留待下轮续读（scan_pos 单调推进，不重复读旧段）；`ok=False` = 截断/轮转
+    （文件大小 < start_offset）或偏移记录失败/读取失败 → 无法确认（不得回退文件头重扫）。
+    """
+    if start_offset < 0:
+        return False, scan_pos, False
     try:
         size = os.path.getsize(session_path)
     except OSError:
-        return False
-    offset = start_offset if start_offset <= size else 0
+        return False, scan_pos, False
+    if size < start_offset:
+        return False, scan_pos, False  # 截断/轮转：旧内容可能已丢失，判无法确认
+    if scan_pos < start_offset or scan_pos > size:
+        scan_pos = start_offset  # 仅在新段内回退（不会触及 start_offset 之前旧内容）
     try:
         with open(session_path, "rb") as f:
-            f.seek(offset)
+            f.seek(scan_pos)
             data = f.read()
     except OSError:
-        return False
-    for raw in data.decode("utf-8", errors="replace").splitlines():
+        return False, scan_pos, False
+    last_nl = data.rfind(b"\n")
+    if last_nl == -1:
+        return False, scan_pos, True  # 只有半行，等补全
+    complete = data[: last_nl + 1]
+    next_pos = scan_pos + len(complete)
+    for raw in complete.decode("utf-8", errors="replace").splitlines():
         raw = raw.strip()
         if not raw:
             continue
@@ -112,8 +160,8 @@ def _has_new_compaction_entry(session_path: str, start_offset: int) -> bool:
         except ValueError:
             continue
         if isinstance(obj, dict) and obj.get("type") == "compaction":
-            return True
-    return False
+            return True, next_pos, True
+    return False, next_pos, True
 
 
 def wait_compact_entry(
@@ -126,20 +174,29 @@ def wait_compact_entry(
     now_fn: Callable[[], float] = time.monotonic,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> bool:
-    """等对端 pi 会话 jsonl 新增 `type=compaction` 条目（确定性压缩完成判据，有界超时）。
+    """等对端 pi 会话 jsonl 新增 `type=compaction` 条目（确定性落盘判据，有界超时）。
 
     - 只看 `start_offset` 之后的新增段：发送前已有的旧 compaction 条目/旧 idle 状态都不算；
+    - 增量扫描（`_scan_compaction`）：仅读上次已消费完整行之后的新字节，半行下轮续读；
+    - 截断/轮转（大小回退到 `start_offset` 之下）或偏移记录失败（<0）→ 未确认 False，
+      不回退文件头重扫；
     - 不看 agent 状态（idle / done 均可接收，不存在排除 done 的误超时）；
-    - 检测到条目后再睡极短宽限（`grace_s`，默认 0.3s）让宿主完成事件派发并清压缩状态；
+    - 检出条目后再睡极短宽限（`grace_s`，经验值默认 0.3s）让宿主完成事件派发并清压缩
+      状态；宽限受剩余超时预算截断（总等待不超过 `timeout_ms`）；
     - 无会话文件（非 pi / 无会话）或超时 → False（无法确认完成）。
     """
-    if not session_path:
+    if not session_path or start_offset < 0:
         return False
     deadline = now_fn() + timeout_ms / 1000.0
+    scan_pos = start_offset
     while True:
-        if _has_new_compaction_entry(session_path, start_offset):
-            if grace_s > 0:
-                sleep_fn(grace_s)
+        found, scan_pos, ok = _scan_compaction(session_path, start_offset, scan_pos)
+        if not ok:
+            return False
+        if found:
+            grace = min(grace_s, max(0.0, deadline - now_fn()))
+            if grace > 0:
+                sleep_fn(grace)
             return True
         remaining = deadline - now_fn()
         if remaining <= 0:
@@ -160,15 +217,16 @@ def make_compact_done_waiter(
     """构造「确认对端压缩完成」等待回调。
 
     在 `/compact` 发送**前**记录对端会话文件当前大小作为偏移；回调被调用时只等该偏移之后
-    新增的 `type=compaction` 条目（有界超时）。无会话文件 → 回调立即 False（无法确认）。
+    新增的 `type=compaction` 条目（有界超时）。无会话文件 → 回调立即 False（无法确认）；
+    偏移记录失败（getsize 抛错）→ 置 -1 同样判无法确认（不回退文件头重扫）。
     """
     session_path = session_path_fn(peer_agent)
-    start_offset = 0
+    start_offset = -1
     if session_path:
         try:
             start_offset = os.path.getsize(session_path)
         except OSError:
-            start_offset = 0
+            start_offset = -1
 
     def _wait(_peer_agent: str) -> bool:
         return wait_compact_entry(
@@ -189,16 +247,38 @@ def _state_file(config_home: Path | str | None = None) -> Path:
     return root / "governance" / "compact-state.json"
 
 
-def has_inflight_tasks(sessions_dir: Path | str | None = None) -> bool:
-    """空闲判据（全局保守）：任务进度列表是否仍有 pending/active tracker。
+def _ws_from_peer_or_env(peer_agent: str | None, ws: str | None = None) -> str | None:
+    """定位当前 workspace 短号：显式 ws > HERDR_WORKSPACE_ID 小写 > 对端名前缀。"""
+    raw = ws or os.environ.get("HERDR_WORKSPACE_ID", "") or (peer_agent or "").split("-")[0]
+    raw = raw.strip().lower()
+    return raw or None
 
-    tracker 记录态即判据（见 docs/governance.md §8）。**解析/读取失败 fail-safe**：
-    损坏的 tracker 不得当作「无在途」放行，一律视为阻断（返回 True，除非用户 --force）。
+
+def has_inflight_tasks(
+    sessions_dir: Path | str | None = None, ws: str | None = None
+) -> bool:
+    """空闲判据：**当前 workspace 当前（最新）会话目录**的任务进度是否仍有 pending/active。
+
+    范围收敛到当前 ws 最新 session 目录（与 `coherd task list` 缺省作用域口径一致）：
+    其他 ws / 本 ws 历史旧 session 的残留不计；无当前会话目录 → 视为无在途。
+    `ws` 缺省由 HERDR_WORKSPACE_ID 派生；仍缺（直接调用未传 ws）则保守回退全局扫描。
+    **解析/读取失败 fail-safe**：损坏的 tracker 不得当作「无在途」放行，一律视为阻断
+    （返回 True，除非用户 --force）。
     """
     root = Path(sessions_dir) if sessions_dir is not None else T.SESSIONS_DIR
     if not root.is_dir():
         return False
-    for track in sorted(root.glob("*/*.task.md")):
+    ws_norm = (ws or os.environ.get("HERDR_WORKSPACE_ID", "")).strip().lower()
+    if ws_norm:
+        if not T.ID_RE.match(ws_norm):
+            return False
+        cands = [p for p in root.glob(f"{ws_norm}-*/") if p.is_dir()]
+        if not cands:
+            return False
+        tracks = sorted(sorted(cands)[-1].glob("*.task.md"))
+    else:
+        tracks = sorted(root.glob("*/*.task.md"))  # 保守回退（调用方应派生 ws）
+    for track in tracks:
         try:
             data = T.load(track)
         except (ValueError, OSError):
@@ -260,6 +340,7 @@ def check_allowed(
     peer_agent: str,
     *,
     force: bool = False,
+    ws: str | None = None,
     sessions_dir: Path | str | None = None,
     config_home: Path | str | None = None,
     now: float | None = None,
@@ -267,14 +348,16 @@ def check_allowed(
     """外部兜底命令层检查：返回拒绝原因（None = 放行）。
 
     - `force=True`（用户显式触发）→ 越过空闲判据与冷却检查；
-    - 否则先查全局任务进度列表（有空闲判据不满足 → 拒），再查同 peer 冷却（窗口内 → 拒）。
+    - 否则先查**当前 workspace 当前（最新）会话目录**的任务进度（有在途 → 拒），
+      再查同 peer 冷却（窗口内 → 拒）；ws 缺省由 HERDR_WORKSPACE_ID / 对端名前缀派生。
     """
     if force:
         return None
-    if has_inflight_tasks(sessions_dir):
+    ws_norm = _ws_from_peer_or_env(peer_agent, ws)
+    if has_inflight_tasks(sessions_dir, ws_norm):
         return (
-            "任务进度列表仍有 pending/active 任务或存在无法解析的任务记录（空闲判据不满足/fail-safe 阻断）；"
-            "等闭环后重试，或由用户显式加 --force 越过"
+            "当前 workspace 当前会话目录的任务进度列表仍有 pending/active 任务或存在无法解析的任务记录"
+            "（空闲判据不满足/fail-safe 阻断）；等闭环后重试，或由用户显式加 --force 越过"
         )
     if in_cooldown(peer_agent, config_home=config_home, now=now):
         return (

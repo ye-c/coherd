@@ -180,7 +180,7 @@ def compact_cmd(
     settle: float | None = typer.Option(
         None,
         "--settle",
-        help="显式覆盖等待空闲：两次投递间 sleep 指定秒数（缺省不 sleep，改为等对端空闲后再投重载，有界超时）",
+        help="显式覆盖确认等待：两次投递间固定 sleep 指定秒数（不保证确认压缩完成；缺省改为确认对端压缩完成后再投重载，有界超时）",
     ),
     force: bool = typer.Option(
         False,
@@ -192,8 +192,9 @@ def compact_cmd(
 
     `/compact <文本>` 的文本只是摘要聚焦提示，不会让对端压缩后去读契约（pi docs/compaction.md），
     故必须拆成两条。封装在 CLI 内，peer 通信通道仍唯一（CONTRACT §2），无需契约开直调 herdr 的口子。
-    默认强制空闲判据（全局任务进度列表无 pending/active）与同 peer 冷却（定义处 docs/governance.md），
-    `--force` 仅用户显式触发可越过。属 §12 一次性运维动作：不产生工作区 diff。
+    默认强制空闲判据（当前 workspace 当前会话目录任务进度无 pending/active）与同 peer 冷却
+    （定义处 docs/governance.md），`--force` 仅用户显式触发可越过。属 §12 一次性运维动作：
+    不产生工作区 diff。
     """
     known = _push.known_peers()
     ws = _push.ws_from_env()
@@ -202,16 +203,26 @@ def compact_cmd(
             f"未知 peer agent: {peer_agent!r}（不在 herdr agent list 中）"
             " — 用 `herdr agent list` 查全名，本次未投递"
         )
-    reason = _compact.check_allowed(peer_agent, force=force)
+    reason = _compact.check_allowed(peer_agent, force=force, ws=ws)
     if reason:
         _fatal(f"[compact] 拒绝：{reason}")
     if settle is None:
-        # 缺省：投递 /compact 后确认真实压缩完成（对端 pi 会话 jsonl 新增 compaction 条目，
-        # 有界超时；不依赖 herdr agent wait 的当前态匹配），确认后才投第二条重载
+        # 缺省：发送前预检对端 pi 会话记录路径（无 HERDR_SOCKET_PATH 时回退 herdr CLI），
+        # 取不到则**不发送**第一条（避免已压未重载的半程状态）；有路径再投 /compact 并
+        # 确认真实压缩完成（对端 pi 会话 jsonl 新增 compaction 条目，有界超时）后投第二条
+        session_path = _compact.peer_session_path(peer_agent)
+        if not session_path:
+            _fatal(
+                f"[compact] 无法取得对端 pi 会话记录路径（未发送 /compact）：{peer_agent} "
+                "非 pi 会话 / 无会话记录文件，或 herdr agent 查询失败；"
+                "可加 --settle <秒> 显式覆盖确认等待（固定 sleep，不保证确认压缩完成）"
+            )
         r = _compact.run(
             peer_agent,
             focus=focus,
-            wait_compact_done=_compact.make_compact_done_waiter(peer_agent),
+            wait_compact_done=_compact.make_compact_done_waiter(
+                peer_agent, session_path_fn=lambda _p: session_path
+            ),
         )
     else:
         r = _compact.run(peer_agent, focus=focus, settle=settle)
@@ -225,8 +236,9 @@ def compact_cmd(
             msg = (
                 "[compact] 未确认对端压缩完成"
                 f"（等待会话记录新增 compaction 条目超时，默认 {_compact.COMPACT_WAIT_DONE_TIMEOUT_MS // 1000}s；"
-                "对端非 pi / 无会话记录文件 / 压缩失败均无法确认）"
-                "：/compact 已投递但契约重载未发（不报成功、未记冷却；可加 --settle <秒> 显式覆盖等待）"
+                "会话记录被截断/轮转或压缩失败亦无法确认）"
+                "：/compact 已投递但契约重载未发（不报成功、未记冷却；"
+                "超时后压缩可能仍会完成，可随后补发契约重载，或用 --settle <秒> 显式覆盖等待）"
             )
         elif not r["accepted_compact"]:
             msg = "[compact] /compact 未投递（对端多半不在 herdr 托管中，第二条契约重载未发）"
