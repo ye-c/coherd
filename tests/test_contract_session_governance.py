@@ -97,6 +97,12 @@ class CompactRunTest(unittest.TestCase):
         )
         self.assertEqual(calls[0], "/compact 只保留在途任务")
 
+    def test_reload_msg_renders_peer_role_without_placeholder(self):
+        calls = []
+        C.run("w2p-executor", sender=lambda p, m: calls.append(m) or True)
+        self.assertIn("executor.md", calls[1])
+        self.assertNotIn("<role>", calls[1])
+
     def test_reload_skipped_when_compact_rejected(self):
         """第一次投递被拒（对端不在 herdr 中）→ 不空发第二条，且 ok=False。"""
         calls = []

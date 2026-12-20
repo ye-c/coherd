@@ -177,8 +177,10 @@ def compact_cmd(
     focus: str = typer.Option(
         None, "--focus", help="摘要聚焦提示（缺省用内置提示）；只影响摘要保留什么，不产生后续动作"
     ),
-    settle: float = typer.Option(
-        0.0, "--settle", help="两次投递之间的等待秒数（缺省 0 不等）"
+    settle: float | None = typer.Option(
+        None,
+        "--settle",
+        help="显式覆盖等待空闲：两次投递间 sleep 指定秒数（缺省不 sleep，改为等对端空闲后再投重载，有界超时）",
     ),
     force: bool = typer.Option(
         False,
@@ -203,13 +205,24 @@ def compact_cmd(
     reason = _compact.check_allowed(peer_agent, force=force)
     if reason:
         _fatal(f"[compact] 拒绝：{reason}")
-    r = _compact.run(peer_agent, focus=focus, settle=settle)
+    if settle is None:
+        # 缺省：投递 /compact 后等待对端回到空闲（宿主原语，有界超时）再投第二条重载
+        r = _compact.run(peer_agent, focus=focus, wait_idle=_compact.wait_peer_idle)
+    else:
+        r = _compact.run(peer_agent, focus=focus, settle=settle)
     if r["ok"]:
-        _compact.record_compact(peer_agent)
-        typer.echo(f"[compact] 已投递 {peer_agent}：/compact + 契约重载两条")
+        _compact.record_compact(peer_agent, force=force)
+        marker = "（用户显式触发 --force）" if force else ""
+        typer.echo(f"[compact] 已投递 {peer_agent}：/compact + 契约重载两条{marker}")
     else:
         # 第一条失败即中止（第二条未发），文案须区分「未发」与「发了但失败」，否则误导排查
-        if not r["accepted_compact"]:
+        if r.get("timed_out"):
+            msg = (
+                "[compact] 等待对端空闲超时"
+                f"（默认 {_compact.COMPACT_WAIT_IDLE_TIMEOUT_MS // 1000}s）"
+                "：/compact 已投递但契约重载未发（不报成功、未记冷却；可加 --settle 显式覆盖等待）"
+            )
+        elif not r["accepted_compact"]:
             msg = "[compact] /compact 未投递（对端多半不在 herdr 托管中，第二条契约重载未发）"
         else:
             msg = "[compact] /compact 已投递但契约重载失败（对端压缩后可能未重读契约，需人工补救）"

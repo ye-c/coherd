@@ -4,6 +4,7 @@
 """
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -131,3 +132,32 @@ class ContextPctTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentHomeEnvTest(unittest.TestCase):
+    """FR8/AC8: 上下文窗口目录遵循 PI_CODING_AGENT_DIR；未设走默认 ~/.pi/agent。"""
+
+    def test_env_overrides_agent_home_and_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "models-store.json").write_text(
+                json.dumps({"p": {"models": [{"id": "m", "contextWindow": 777}]}})
+            )
+            old = os.environ.get("PI_CODING_AGENT_DIR")
+            os.environ["PI_CODING_AGENT_DIR"] = str(home)
+            try:
+                self.assertEqual(C.agent_home(), home)
+                self.assertEqual(C.load_windows(), {("p", "m"): 777})
+            finally:
+                if old is None:
+                    os.environ.pop("PI_CODING_AGENT_DIR", None)
+                else:
+                    os.environ["PI_CODING_AGENT_DIR"] = old
+
+    def test_default_home_without_env(self):
+        old = os.environ.pop("PI_CODING_AGENT_DIR", None)
+        try:
+            self.assertEqual(C.agent_home(), Path.home() / ".pi" / "agent")
+        finally:
+            if old is not None:
+                os.environ["PI_CODING_AGENT_DIR"] = old

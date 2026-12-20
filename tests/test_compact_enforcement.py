@@ -52,7 +52,9 @@ class ReloadMsgTest(unittest.TestCase):
         r = C.run("w9-executor", sender=lambda p, m: calls.append((p, m)) or True)
         self.assertEqual(2, len(calls))
         self.assertTrue(calls[0][1].startswith("/compact"))
-        self.assertEqual(C.RELOAD_MSG, calls[1][1])
+        self.assertEqual(C.render_reload_msg("w9-executor"), calls[1][1])
+        self.assertNotIn("<role>", calls[1][1])
+        self.assertIn("executor.md", calls[1][1])
         self.assertTrue(r["ok"])
 
     def test_rejected_compact_short_circuits(self):
@@ -83,11 +85,15 @@ class IdleCriterionTest(unittest.TestCase):
     def test_empty_sessions_dir_passes(self):
         self.assertFalse(C.has_inflight_tasks(self.sessions))
 
-    def test_malformed_tracker_skipped_not_blocking(self):
+    def test_malformed_tracker_fails_safe_blocks(self):
+        # fail-safe: 损坏 tracker 不得当作「无在途」放行 → 视为阻断
         d = self.sessions / "w9-1"
         d.mkdir(parents=True)
         (d / "broken.task.md").write_text("not a frontmatter", encoding="utf-8")
-        self.assertFalse(C.has_inflight_tasks(self.sessions))
+        self.assertTrue(C.has_inflight_tasks(self.sessions))
+        reason = C.check_allowed("w9-executor", sessions_dir=self.sessions, config_home=self.home)
+        self.assertIsNotNone(reason)
+        self.assertIn("fail-safe", reason)
 
     def test_refuses_when_inflight_without_force(self):
         _tracker(self.sessions / "w9-1", "w9-1", "active")
@@ -191,7 +197,7 @@ class CliEnforcementTest(unittest.TestCase):
         ), mock.patch.object(C, "record_compact") as rec:
             res = self._invoke(["w9-executor"])
         self.assertEqual(0, res.exit_code)
-        rec.assert_called_once_with("w9-executor")
+        rec.assert_called_once_with("w9-executor", force=False)
 
     def test_not_ok_does_not_record_cooldown(self):
         fake = {"ok": False, "accepted_compact": True, "accepted_reload": False}
@@ -213,8 +219,112 @@ class CliEnforcementTest(unittest.TestCase):
         ), mock.patch.object(C, "run", return_value=fake), mock.patch.object(C, "record_compact") as rec:
             res = self._invoke(["w9-executor", "--force"])
         self.assertEqual(0, res.exit_code)
-        rec.assert_called_once_with("w9-executor")
+        rec.assert_called_once_with("w9-executor", force=True)
+        self.assertIn("用户显式触发 --force", res.output)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WaitIdleTest(unittest.TestCase):
+    """FR7/AC7: /compact 后等待对端空闲（有界）再投重载；超时不报成功；--settle 覆盖；force 记录。"""
+
+    def _run(self, **kw):
+        calls = []
+        kwargs = dict(sender=lambda p, m: calls.append(m) or True)
+        kwargs.update(kw)
+        r = C.run("w9-executor", **kwargs)
+        return r, calls
+
+    def test_waits_idle_then_sends_reload_once(self):
+        seen = []
+        r, calls = self._run(wait_idle=lambda p: seen.append(p) or True)
+        self.assertEqual(["w9-executor"], seen)
+        self.assertEqual(2, len(calls))
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["timed_out"])
+
+    def test_wait_timeout_does_not_send_reload_and_not_ok(self):
+        r, calls = self._run(wait_idle=lambda p: False)
+        self.assertEqual(1, len(calls))  # 只发了 /compact
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["timed_out"])
+        self.assertFalse(r["accepted_reload"])
+
+    def test_default_wait_idle_timeout_is_bounded(self):
+        self.assertGreater(C.COMPACT_WAIT_IDLE_TIMEOUT_MS, 0)
+        self.assertLessEqual(C.COMPACT_WAIT_IDLE_TIMEOUT_MS, 120000)
+
+    def test_wait_peer_idle_uses_herdr_wait_with_timeout(self):
+        with mock.patch.object(C.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0)
+            self.assertTrue(C.wait_peer_idle("w9-executor", timeout_ms=1234))
+        argv = run.call_args[0][0]
+        self.assertEqual(["herdr", "agent", "wait", "w9-executor", "--until", "idle", "--timeout", "1234"], argv)
+
+    def test_wait_peer_idle_failure_returns_false(self):
+        with mock.patch.object(C.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertFalse(C.wait_peer_idle("w9-executor"))
+
+    def test_record_compact_force_flag_persisted(self):
+        with TemporaryDirectory() as tmp:
+            C.record_compact("w9-executor", config_home=tmp, now=1.0, force=True)
+            state = C.read_compact_state(tmp)
+            self.assertTrue(state["w9-executor"]["force"])
+
+    def test_render_reload_msg_role_substitution(self):
+        msg = C.render_reload_msg("w9-executor-2")
+        self.assertIn("executor.md", msg)
+        self.assertNotIn("<role>", msg)
+        self.assertIn("角色.md", C.render_reload_msg("opaque-name"))
+
+
+class CliWaitAndForceTest(unittest.TestCase):
+    """AC7: CLI 默认等待空闲；超时非零退出不写冷却；--settle 覆盖等待；--force 打标。"""
+
+    def _invoke(self, args: list[str]):
+        from typer.testing import CliRunner
+
+        try:
+            runner = CliRunner(mix_stderr=False)
+        except TypeError:
+            runner = CliRunner()
+        return runner.invoke(cli.app, ["compact", *args])
+
+    def setUp(self):
+        for p in (
+            mock.patch.object(P, "known_peers", lambda: None),
+            mock.patch.object(P, "ws_from_env", lambda: None),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_default_passes_wait_idle_waiter(self):
+        fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
+        with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
+            C, "run", return_value=fake
+        ) as run, mock.patch.object(C, "record_compact"):
+            res = self._invoke(["w9-executor"])
+        self.assertEqual(0, res.exit_code)
+        self.assertIs(run.call_args.kwargs.get("wait_idle"), C.wait_peer_idle)
+
+    def test_timeout_exits_nonzero_and_does_not_record(self):
+        fake = {"ok": False, "accepted_compact": True, "accepted_reload": False, "timed_out": True}
+        with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
+            C, "run", return_value=fake
+        ), mock.patch.object(C, "record_compact") as rec:
+            res = self._invoke(["w9-executor"])
+        self.assertNotEqual(0, res.exit_code)
+        self.assertIn("等待对端空闲超时", res.output)
+        rec.assert_not_called()
+
+    def test_settle_option_overrides_wait_idle(self):
+        fake = {"ok": True, "accepted_compact": True, "accepted_reload": True}
+        with mock.patch.object(C, "check_allowed", return_value=None), mock.patch.object(
+            C, "run", return_value=fake
+        ) as run, mock.patch.object(C, "record_compact"):
+            res = self._invoke(["w9-executor", "--settle", "0.5"])
+        self.assertEqual(0, res.exit_code)
+        self.assertIsNone(run.call_args.kwargs.get("wait_idle"))
+        self.assertEqual(0.5, run.call_args.kwargs.get("settle"))

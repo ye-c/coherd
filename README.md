@@ -146,7 +146,7 @@ coherd notify   <peer_agent> "<正文>"   # 单向知会：无需回执（ack / 
 
 ## 三 agent 协作契约
 
-完整契约见 `roles/CONTRACT.md`（公共，安装到 `~/.config/coherd/CONTRACT.md`）+ 四份 per-role（`roles/{coordinator,executor,reviewer,libero}.md`）+ 辅助角色 `roles/watcher.md`（手动加载的只读观察者，watch-list 数值与仓库标识规则唯一定义处），要点：
+完整契约见 `roles/CONTRACT.md`（公共，安装到 `~/.config/coherd/CONTRACT.md`）+ 五份 per-role（`roles/{coordinator,executor,reviewer,libero}.md` 与辅助角色 `roles/watcher.md`——手动加载的只读观察者，watch-list 数值与仓库标识规则唯一定义处），要点：
 
 - **分派契约**：coordinator→executor 每条任务必带 4 字段——objective / DoD 验收标准 / 输出格式 / 工具边界。字段缺了先补，模糊不干活。
 - **审查循环**：reviewer 每次必做五查——门禁（任务携带的单行验证命令）→ 改动面越界（对照方案白名单）→ 规格忠实度 → 正确性 → 安全性与可维护性；给双向结论，revise 上限 3 轮。

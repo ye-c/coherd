@@ -19,6 +19,7 @@ L1 进程内自治理为主路径（`extensions/coherd-governance.ts`），本�
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -40,6 +41,55 @@ COMPACT_MSG = "/compact 会话治理：保留角色身份、在途任务、未�
 # 外部兜底同 peer 冷却分钟数（定义处 docs/governance.md §3 compactCooldownMinutes）
 COMPACT_COOLDOWN_MINUTES = 30
 
+# 第二条重载前等待对端空闲的有界超时（毫秒；定义处 docs/governance.md §8）
+COMPACT_WAIT_IDLE_TIMEOUT_MS = 30000
+
+# 角色词汇（用于把重载模板里的 <role> 替换为对端实际角色名）
+ROLE_WORDS = ("coordinator", "executor", "reviewer", "libero", "watcher", "led", "dev")
+
+
+def role_of(peer_agent: str | None) -> str | None:
+    """从对端 agent 名（如 w9-executor / w9-executor-2）取角色名；取不到返回 None。"""
+    if not peer_agent:
+        return None
+    for part in peer_agent.split("-"):
+        if part in ROLE_WORDS:
+            return part
+    return None
+
+
+def render_reload_msg(peer_agent: str | None) -> str:
+    """按对端实际角色名渲染重载文本（<role> 占位符替换；无法解析回退「角色」）。"""
+    return RELOAD_MSG.replace("<role>", role_of(peer_agent) or "角色")
+
+
+def wait_peer_idle(
+    peer_agent: str, timeout_ms: int = COMPACT_WAIT_IDLE_TIMEOUT_MS
+) -> bool:
+    """等待对端 agent 回到空闲（宿主原语：`herdr agent wait <peer> --until idle`）。
+
+    有界超时；返回是否等到空闲（任何失败/超时都返回 False，不抛错）。
+    """
+    try:
+        proc = subprocess.run(
+            [
+                "herdr",
+                "agent",
+                "wait",
+                peer_agent,
+                "--until",
+                "idle",
+                "--timeout",
+                str(timeout_ms),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout_ms / 1000 + 5,
+        )
+        return proc.returncode == 0
+    except (subprocess.SubprocessError, FileNotFoundError, OSError):
+        return False
+
 
 def _state_file(config_home: Path | str | None = None) -> Path:
     root = Path(config_home) if config_home is not None else T.CONFIG_HOME
@@ -49,7 +99,8 @@ def _state_file(config_home: Path | str | None = None) -> Path:
 def has_inflight_tasks(sessions_dir: Path | str | None = None) -> bool:
     """空闲判据（全局保守）：任务进度列表是否仍有 pending/active tracker。
 
-    tracker 记录态即判据（见 docs/governance.md §8）；读取/解析失败的单条跳过不阻塞。
+    tracker 记录态即判据（见 docs/governance.md §8）。**解析/读取失败 fail-safe**：
+    损坏的 tracker 不得当作「无在途」放行，一律视为阻断（返回 True，除非用户 --force）。
     """
     root = Path(sessions_dir) if sessions_dir is not None else T.SESSIONS_DIR
     if not root.is_dir():
@@ -58,7 +109,7 @@ def has_inflight_tasks(sessions_dir: Path | str | None = None) -> bool:
         try:
             data = T.load(track)
         except (ValueError, OSError):
-            continue
+            return True  # fail-safe: 无法解析 → 视为在途阻断
         if str(data.get("status", "")) in ("pending", "active"):
             return True
     return False
@@ -96,11 +147,15 @@ def record_compact(
     *,
     config_home: Path | str | None = None,
     now: float | None = None,
+    force: bool = False,
 ) -> None:
-    """记录同 peer 最近成功压缩时间；写失败不阻塞（best-effort）。"""
+    """记录同 peer 最近成功压缩时间（含 --force 用户显式触发标记）；写失败不阻塞（best-effort）。"""
     try:
         state = read_compact_state(config_home)
-        state[peer_agent] = {"last_compact_at": time.time() if now is None else now}
+        state[peer_agent] = {
+            "last_compact_at": time.time() if now is None else now,
+            "force": bool(force),
+        }
         path = _state_file(config_home)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
@@ -125,7 +180,7 @@ def check_allowed(
         return None
     if has_inflight_tasks(sessions_dir):
         return (
-            "任务进度列表仍有 pending/active 任务（空闲判据不满足）；"
+            "任务进度列表仍有 pending/active 任务或存在无法解析的任务记录（空闲判据不满足/fail-safe 阻断）；"
             "等闭环后重试，或由用户显式加 --force 越过"
         )
     if in_cooldown(peer_agent, config_home=config_home, now=now):
@@ -141,30 +196,41 @@ def run(
     *,
     focus: str | None = None,
     sender: Sender = send_prompt,
-    reload_msg: str = RELOAD_MSG,
+    reload_msg: str | None = None,
     settle: float = 0.0,
+    wait_idle: Callable[[str], bool] | None = None,
 ) -> dict:
     """① 发 `/compact` ② 再发契约重载消息。两条独立投递，顺序不可换。
 
     - `focus`：摘要聚焦提示，缺省用 COMPACT_MSG 的默认提示。
-    - `settle`：两次投递之间的间隔秒数（缺省 0 = 不等）。`herdr agent prompt` 只是把文本
-      放进对端输入框，压缩是否完成不由本函数保证；需要确定性时由调用方带 `--wait` 语义
-      的送达器或非零 settle 自行控制。
+    - `reload_msg`：重载文本；缺省按对端 agent 名渲染（`<role>` 替换为实际角色名）。
+    - `wait_idle`：等待对端空闲的原语（如宿主 `herdr agent wait`，有界超时）；提供时先等
+      对端回到空闲再投第二条；返回 False（超时/失败）→ 不投第二条，`timed_out=True`、
+      `ok=False`（不谎报成功）。
+    - `settle`：两次投递之间的间隔秒数（`--settle` 显式覆盖等待空闲时使用；缺省 0 = 不等）。
     - 返回两次投递的 accepted 状态，`ok` 表示两条都被收下。
     """
+    if reload_msg is None:
+        reload_msg = render_reload_msg(peer_agent)
     compact_msg = f"/compact {focus}" if focus else COMPACT_MSG
     accepted_compact = sender(peer_agent, compact_msg)
     # 第一次被拒（多半对端不在 herdr 托管中）→ 第二条也必失败，不空发
     accepted_reload = False
+    timed_out = False
     if accepted_compact:
-        if settle > 0:
-            time.sleep(settle)
-        accepted_reload = sender(peer_agent, reload_msg)
+        if wait_idle is not None:
+            if not wait_idle(peer_agent):
+                timed_out = True
+        if not timed_out:
+            if settle > 0:
+                time.sleep(settle)
+            accepted_reload = sender(peer_agent, reload_msg)
     return {
         "peer_agent": peer_agent,
         "compact_msg": compact_msg,
         "reload_msg": reload_msg,
         "accepted_compact": accepted_compact,
         "accepted_reload": accepted_reload,
+        "timed_out": timed_out,
         "ok": accepted_compact and accepted_reload,
     }

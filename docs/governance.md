@@ -29,7 +29,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 **显式源优先**：显式角色源（`COHERD_ROLE` / `HERDR_AGENT_NAME`）合法时直接判定，**不查询宿主 socket**；显式源非法时按上列顺序回落下一源；显式源已设但均无法解析 → 返回无法判定，**不回落每事件 socket 查询**（避免非激活会话每回合一次 socket 延迟）。
 
 非 coherd 会话、无法确定角色（无 env / 无 socket / socket 查询失败）→ **不激活**：不压缩、不注入重载消息、不写状态。
-未加载 watcher 等角色契约的外部会话即使名字巧合也不激活。
+**激活范围如实说明**：激活仅依据显式 env / agent 名是否属角色词汇，**不校验该会话是否加载过角色契约**；扩展全局安装时，任何被命名为角色名的普通 pi 会话（命名巧合）也可能被激活；不需要时在 `governance.json` 写 `{"enabled": false}` 停用或卸载扩展（见 §9）。
 
 **激活时序（延迟/重试激活）**：coherd 启动器先 `pane run` 起进程，检测到 agent 就绪后才 `herdr agent rename` 为 `<ws>-<role>`，且不注入角色环境变量 → `session_start` 事件时角色名常尚不可查。扩展此时**不把未激活固定下来**：在后续 `turn_end` / `agent_settled` 回合边界事件按同一判据重试解析（每事件至多一次，事件驱动，不建定时器、不 sleep、不轮询）；首次解析出合法角色后完成一次性初始化（state + `activated` 审计恰一次）并锁定不再重查。成功前保持未激活且零副作用（不压缩、不写 state、不发消息）。手动加载/改名场景同样适用；`session_start` 已能解析的路径行为不变（只初始化一次）。
 
@@ -69,7 +69,8 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 2. 工具链收束后的回合边界（无待执行工具调用、无排队续跑：`ctx.isIdle() && !ctx.hasPendingMessages()`）；
 3. 任务边界（交审、回流、收到结论之后）——自然落在上述空闲边界上。
 
-**不压**：进行中回合、工具链中段、有排队消息/续跑（`ctx.hasPendingMessages()`）、有在途任务。
+**不压**：进行中回合、工具链中段、有排队消息/续跑（`ctx.hasPendingMessages()`）。
+**L1/L2 边界**：L1 的边界门只含进程自身安全边界（回合最终空闲 + 无排队续跑），**不读全局任务记录**；全局任务进度列表无 pending/active 仅是 **L2 外部兜底命令层**的空闲判据（§8），不阻断 L1——协调者长任务空闲等待期间 L1 仍可按阈值自压。
 
 **卡住判据（定义处）：**
 
@@ -122,7 +123,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 - 配置文件：`<配置根>/governance.json`（可选，缺省用 §3 默认值；只写要覆盖的键）。**配置解析失败**（非法 JSON/类型错/非整数/越界/未知键）→ 自动压缩停止（按停用处理）并一次性通知用户（`ui.notify` + 审计 `config_error`）。
 - 状态文件：**每会话独立文件** `<配置根>/governance/state/<sessionKey 安全化>.json`（内容：冷却时间、自动压缩次数、回顶计数、熔断状态、卡住计数、通知标志）；多会话并行互不覆盖，重载后按 sessionKey 恢复；写入用**原子替换**（临时文件 + 重命名，不产生半写）；sessionKey 中的非法字符替换为 `_` 防路径穿越。
 - 审计文件：`<配置根>/governance/audit.jsonl`（单行 JSON：`ts` / `session` / `role` / `event`（soft/compact_request/compact_complete/compact_failed/back_to_back/breaker/stuck/cooldown_skip/cap_skip/config_error 等）/`detail`）；**不含秘密**（不写消息正文、不写 API key）。
-- 外部兜底冷却记录：`<配置根>/governance/compact-state.json`（`{ "<peer>": {"last_compact_at": <epoch 秒>} }`）。
+- 外部兜底冷却记录：`<配置根>/governance/compact-state.json`（`{ "<peer>": {"last_compact_at": <epoch 秒>, "force": <bool 用户显式触发标记>} }`）。
 - 以上全部写**配置目录**（不落业务仓库）；写入失败不阻塞主流程（以 best-effort 处理，不抛到角色回合里）。
 - **无 UI 可见通道**：`ctx.hasUI` 为假时，用户可见通道 = 上述审计文件路径（扩展在回合内也可用一行提示文本带出该路径）。
 
@@ -131,10 +132,12 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 命令：`coherd compact <peer> [--focus <文本>] [--settle <秒>] [--force]`。
 
 - **空闲判据（写死，命令层强制）**：全局任务进度列表（全部 session 的 `*.task.md`）**无 `pending` / `active`** → 允许；仍有在途且有任一条 `pending`/`active` → 拒绝并提示。调用方显式声明为**用户触发**（`--force`）→ 越过该检查。
-- **冷却/幂等（命令层强制）**：同 peer 最近一次成功压缩时间落在 `compactCooldownMinutes` 窗口内 → 拒绝并提示（`--force` 可越过）。`--force` 仅用户显式触发使用，agent 不得代为添加。
+- **解析失败 fail-safe**：任一任务记录无法解析/读取失败不得当作「无在途」放行——视为存在在途（阻断，除非用户显式 `--force`），并给出可见提示。
+- **第二条重载不丢（等待对端空闲）**：`/compact` 投递后先等待对端回到空闲（宿主 `herdr agent wait <peer> --until idle`），有界超时 **默认 30 秒（30000 ms）**；超时/失败 → 提示并非零退出（**不报成功、不写冷却记录**）。`--settle <秒>` 显式覆盖该等待：跳过等待空闲，改为两次投递间 sleep 指定秒数（旧行为兼容）。
+- **冷却/幂等（命令层强制）**：同 peer 最近一次成功压缩时间落在 `compactCooldownMinutes` 窗口内 → 拒绝并提示（`--force` 可越过）。`--force` 仅用户显式触发使用，agent 不得代为添加；**`--force` 在输出与冷却记录中带显式用户触发标记**（ `force: true` ）便于事后核对。
 - `ok`（两条均 accepted）时写入冷却记录；写失败不阻塞已成功的压缩；`ok=False` 不写记录。
 - 不得用状态读数轮询等空闲（轮询禁令）；不得读审计日志/进程列表做探活；需等待边界只允许宿主等待空闲原语或用户直接触发。
-- **重载消息不含上线确认/回执要求**（与启动握手分离）；两条投递顺序不变：先 `/compact <聚焦提示>`，再契约重读消息。
+- **重载消息不含上线确认/回执要求**（与启动握手分离）；两条投递顺序不变：先 `/compact <聚焦提示>`，再契约重读消息；**重载文本的 `<role>` 占位符按对端 agent 名中的角色名替换**（无法解析时回退为「角色」），不残留字面量。
 - 任务闭环时 coordinator 应把对应 tracker `--set done`，否则全局在途记录会让兜底长期被拒（只能用户 `--force` 越过）——这是记录态判据的已知耦合与例外。
 
 ## 9. 启用 / 停用 / 调参 / 安装 / 卸载
@@ -144,6 +147,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 - **调参**：在 `governance.json` 覆盖 §3 任一配置键，值类型与默认值一致。
 - **安装（install.sh 幂等）**：`extensions/coherd-governance.ts` → `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/coherd-governance.ts`；目标已有非符号链接文件且内容不同先备份为 `.bak`（覆盖式只留一份）再覆盖；内容相同跳过（不留垃圾备份）；符号链接则替换为实文件。
 - **卸载**：删 `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/coherd-governance.ts`（必要时 `/reload` pi 使其卸载）；可选删 `<配置根>/governance/` 与 `governance.json`。
+- **上下文读数目录同源**：上下文读数推导（上下文占用百分比）的 agent 配置目录同样遵循 `PI_CODING_AGENT_DIR`（未设用默认 `~/.pi/agent`）读取模型窗口，与安装/扩展一致。
 
 ## 10. 退化路径与双重重载
 

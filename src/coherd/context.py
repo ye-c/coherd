@@ -12,11 +12,21 @@ contextWindow × 100。口径要点（issue #32）：
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 # 只读尾部：最后一条 usage 必在尾部（含大 tool 输出的极端行也远小于 1 MB）
 TAIL_BYTES = 1024 * 1024
+# agent 配置目录遵循 PI_CODING_AGENT_DIR（未设用默认 ~/.pi/agent），与 install.sh / 扩展同源
 PI_AGENT_HOME = Path.home() / ".pi" / "agent"
+
+
+def agent_home() -> Path:
+    """返回当前 agent 配置目录：PI_CODING_AGENT_DIR 优先（支持 ~ 展开），否则默认 ~/.pi/agent。"""
+    env = os.environ.get("PI_CODING_AGENT_DIR")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".pi" / "agent"
 
 
 def _tail_lines(path: Path, max_bytes: int = TAIL_BYTES) -> list[str]:
@@ -75,8 +85,13 @@ def _last_usage(path: Path) -> tuple[int, str, str] | None:
     return total, provider, model
 
 
-def load_windows(home: Path = PI_AGENT_HOME) -> dict[tuple[str, str], int]:
-    """加载 (provider, modelId) → contextWindow；自定义 models.json 覆盖内置 store。"""
+def load_windows(home: Path | None = None) -> dict[tuple[str, str], int]:
+    """加载 (provider, modelId) → contextWindow；自定义 models.json 覆盖内置 store。
+
+    home 缺省按 agent_home()（遵循 PI_CODING_AGENT_DIR，未设 ~/.pi/agent）。
+    """
+    if home is None:
+        home = agent_home()
     windows: dict[tuple[str, str], int] = {}
 
     def _add(provider: str, models: object) -> None:

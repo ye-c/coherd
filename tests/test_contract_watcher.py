@@ -286,3 +286,48 @@ class WatcherMarkerInjectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatcherIssue37Test(unittest.TestCase):
+    """issue #37: 两读上限限集群侧、上下文读数方式、SCP 仓库标识、字段与冷却持久化。"""
+
+    def setUp(self):
+        self.doc = _read("watcher.md")
+
+    def test_two_read_cap_is_cluster_side_only(self):
+        self.assertIn("集群侧只许两项读取", self.doc)
+        self.assertIn("不属对端活性/断链探活", self.doc)
+        self.assertIn("CONTRACT §5 白名单", self.doc)
+
+    def test_context_read_method_and_no_status_liveness(self):
+        self.assertIn("context_pct", self.doc)
+        self.assertIn("不得用其 `status` 等状态字段做活性判定", self.doc)
+
+    def test_scp_remote_slug_rule_example(self):
+        # 锚在 SCP 示例所在行：该行必须给出 owner__repo，且不得把 host 混入 owner
+        lines = [ln for ln in self.doc.splitlines() if "git@github.com:Owner/Repo.git" in ln]
+        self.assertEqual(1, len(lines), "SCP 示例缺失或重复")
+        self.assertIn("owner__repo", lines[0])
+        self.assertNotIn("github.com-owner", lines[0])
+
+    def test_url_subgroup_and_other_examples(self):
+        for anchor in (
+            "https://github.com/Owner/Repo.git",
+            "ssh://git@gitlab.example.com/group/sub/Repo.git",
+            "`sub__repo`",
+            "`my-app`",
+            "`nogit-notes`",
+        ):
+            self.assertIn(anchor, self.doc)
+
+    def test_entry_field_last_verified_at(self):
+        self.assertIn("**最后核验时间**", self.doc)
+
+    def test_peer_cooldown_persisted_in_metadata(self):
+        self.assertIn("提醒冷却", self.doc)
+        self.assertIn("跨回合/重启有效", self.doc)
+
+    def test_contract_sec7_syncs_cluster_side_reads(self):
+        contract = _read("CONTRACT.md")
+        self.assertIn("两项**集群侧**读取", contract)
+        self.assertIn("§5 白名单", contract)

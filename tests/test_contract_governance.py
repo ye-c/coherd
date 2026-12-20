@@ -281,3 +281,40 @@ class InstallAndCheckEntryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Issue37DocsSyncTest(unittest.TestCase):
+    """issue #37: L1/L2 边界口径、激活如实、L2 等待空闲/fail-safe/force 标记。"""
+
+    def test_contract_l1_gate_excludes_global_tracker(self):
+        doc = _contract()
+        self.assertIn("不读全局任务记录", doc)
+        self.assertNotIn("有在途任务不压", doc)
+
+    def test_governance_doc_l1_l2_boundary(self):
+        doc = _read(DOCS / "governance.md")
+        self.assertIn("不读全局任务记录", doc)
+        self.assertIn("不阻断 L1", doc)
+
+    def test_coordinator_clarifies_l1_self_compact_while_waiting(self):
+        doc = _read(ROLES / "coordinator.md")
+        self.assertIn("不读全局任务记录", doc)
+
+    def test_activation_scope_is_truthful(self):
+        doc = _read(DOCS / "governance.md")
+        self.assertIn("不校验该会话是否加载过角色契约", doc)
+        self.assertIn("命名巧合", doc)
+
+    def test_l2_wait_idle_default_and_fail_safe_documented(self):
+        doc = _read(DOCS / "governance.md")
+        self.assertIn("等待对端空闲", doc)
+        self.assertIn("30000 ms", doc)
+        self.assertIn("fail-safe", doc)
+
+    def test_l2_force_marker_and_reload_render_documented(self):
+        doc = _read(DOCS / "governance.md")
+        self.assertIn("显式用户触发标记", doc)
+        self.assertIn("按对端 agent 名中的角色名替换", doc)
+
+    def test_context_agent_home_env_documented(self):
+        self.assertIn("PI_CODING_AGENT_DIR", _read(DOCS / "governance.md"))
