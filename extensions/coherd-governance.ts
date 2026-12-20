@@ -671,18 +671,28 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     }
     const results = Array.isArray(event?.toolResults) ? event.toolResults : [];
     const hadSuccess = results.some((r) => r && !r.isError);
-    const p = recordTurnProgress(state, config, hadSuccess);
-    state = p.state;
-    persist();
-    if (p.newlyStuck) {
-      audit("stuck", { stuckCount: state.stuckCount });
-      notifyUser(
-        ctx,
-        `coherd 自治理：检测到连续 ${state.stuckCount} 个回合无进展（疑似阻塞），不执行压缩；${visibleChannel()}`,
-        "warning",
-      );
+    // 卡住判据只服务于「压缩要不要跳过」：占用未达压缩触发线（自动档或硬底档，取更低者）
+    // 时本就不会压缩，无进展回合（典型是启动握手纯文本/待机回合）不记账，避免误报阻塞。
+    // 成功工具调用始终记账，以便随时清零此前积压的 stuck 计数。
+    const compressInPlay =
+      !!usage &&
+      usage.percent != null &&
+      usage.tokens != null &&
+      usage.percent >= Math.min(config.backstopPercent, autoThresholdPercent(config, usage.contextWindow));
+    if (hadSuccess || compressInPlay) {
+      const p = recordTurnProgress(state, config, hadSuccess);
+      state = p.state;
+      persist();
+      if (p.newlyStuck) {
+        audit("stuck", { stuckCount: state.stuckCount });
+        notifyUser(
+          ctx,
+          `coherd 自治理：检测到连续 ${state.stuckCount} 个回合无进展（疑似阻塞），不执行压缩；${visibleChannel()}`,
+          "warning",
+        );
+      }
+      if (p.stuck) return; // 卡住不压（即使占比达自动/硬底档）
     }
-    if (p.stuck) return; // 卡住不压（即使占比达自动/硬底档）
     if (usage && safeBoundary(ctx)) evaluateAndAct(ctx, usage);
   });
 

@@ -601,6 +601,28 @@ describe("接线：卡住不压（不调 ctx.compact）", () => {
     expect(h.compactCallsRef()).toBe(0);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  test("低占用无进展回合不判卡住（启动握手误报）", async () => {
+    const { h, dir } = await setup({});
+    h.setIdle(false);
+    for (let i = 0; i < CFG.stuckTurns; i++) {
+      await h.handlers.turn_end({ toolResults: [] }, h.ctx);
+    }
+    expect(h.notifies.length).toBe(0);
+    expect(fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8")).not.toContain('"event":"stuck"');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("达自动档阈值的无进展回合仍判卡住", async () => {
+    const { h, dir } = await setup({});
+    h.setUsage({ tokens: 160_000, contextWindow: 200_000, percent: 80 });
+    h.setIdle(false);
+    for (let i = 0; i < CFG.stuckTurns; i++) {
+      await h.handlers.turn_end({ toolResults: [] }, h.ctx);
+    }
+    expect(h.notifies.some((n) => n.msg.includes("不执行压缩"))).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 // ── 激活时序（issue #35）：启动解析失败 → 事件驱动重试；成功一次后锁定；始终失败零副作用 ──
