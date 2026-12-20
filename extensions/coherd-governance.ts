@@ -93,11 +93,22 @@ function normalizeRole(raw: string, ws: string | undefined): ContractRole | null
   return (CONTRACT_ROLES as readonly string[]).includes(role) ? (role as ContractRole) : null;
 }
 
-/** 显式 env（COHERD_ROLE → HERDR_AGENT_NAME）→ 按 pane 查 agent 名；无法确定 → null（不激活）。 */
+/** 激活判据：显式 env（COHERD_ROLE → HERDR_AGENT_NAME，非法则按序回落）优先；无任何显式源才按 pane 查 agent 名。
+ *  显式源存在但均无法解析 → null，不回落 socket（避免每事件 socket 查询）；无法确定 → null（不激活）。 */
+export function hasExplicitActivationSource(env: ActivationEnv): boolean {
+  return Boolean(env.COHERD_ROLE || env.HERDR_AGENT_NAME);
+}
+
 export function resolveActivation(env: ActivationEnv, agents: AgentInfo[] | null): ContractRole | null {
   const ws = env.HERDR_WORKSPACE_ID ? env.HERDR_WORKSPACE_ID.toLowerCase() : undefined;
-  if (env.COHERD_ROLE) return normalizeRole(env.COHERD_ROLE, ws);
-  if (env.HERDR_AGENT_NAME) return normalizeRole(env.HERDR_AGENT_NAME, ws);
+  const explicit = [env.COHERD_ROLE, env.HERDR_AGENT_NAME].filter(
+    (v): v is string => typeof v === "string" && v.length > 0,
+  );
+  for (const raw of explicit) {
+    const r = normalizeRole(raw, ws);
+    if (r) return r; // 显式源合法 → 立即返回（尝试顺序：COHERD_ROLE → HERDR_AGENT_NAME）
+  }
+  if (explicit.length > 0) return null; // 显式源已设但无一可解析 → 不回落 socket
   if (env.HERDR_PANE_ID && env.HERDR_SOCKET_PATH && agents && agents.length > 0) {
     const hit = agents.find((a) => a && a.pane_id === env.HERDR_PANE_ID && typeof a.name === "string");
     if (hit && hit.name) return normalizeRole(hit.name, ws);
@@ -111,7 +122,23 @@ function configError() {
   return { config: { ...DEFAULT_CONFIG, enabled: false }, error: null as string | null };
 }
 
-/** 解析 governance.json 文本；非法/类型错 → 停用（enabled=false）+ error（调用方通知用户）。 */
+/** 配置验证范围（整数；与 docs/governance.md §3 一致） */
+const CONFIG_RANGES: Record<Exclude<keyof GovernanceConfig, "enabled">, [number, number]> = {
+  softPercent: [0, 100],
+  autoPercent: [1, 100],
+  autoPercentSmallWindow: [1, 100],
+  smallWindowMaxTokens: [1, Number.MAX_SAFE_INTEGER],
+  minTokens: [0, Number.MAX_SAFE_INTEGER],
+  backstopPercent: [1, 100],
+  hysteresisMargin: [0, 100],
+  cooldownMinutes: [0, 10080],
+  maxBackToBack: [1, 100],
+  maxPerSession: [1, 1000],
+  stuckTurns: [1, 999],
+  compactCooldownMinutes: [0, 10080],
+};
+
+/** 解析 governance.json 文本；非法 / 非整数 / 越界 / 未知键 → 停用（enabled=false）+ error。 */
 export function parseConfig(text: string | null | undefined): { config: GovernanceConfig; error: string | null } {
   if (text == null || text.trim() === "") return { config: { ...DEFAULT_CONFIG }, error: null };
   let raw: unknown;
@@ -128,6 +155,12 @@ export function parseConfig(text: string | null | undefined): { config: Governan
     return bad;
   }
   const obj = raw as Record<string, unknown>;
+  const unknownKeys = Object.keys(obj).filter((k) => !(k in DEFAULT_CONFIG));
+  if (unknownKeys.length > 0) {
+    const bad = configError();
+    bad.error = `governance.json 含未知配置键: ${unknownKeys.join(", ")}`;
+    return bad;
+  }
   const out: GovernanceConfig = { ...DEFAULT_CONFIG };
   for (const key of Object.keys(DEFAULT_CONFIG) as (keyof GovernanceConfig)[]) {
     if (!(key in obj)) continue;
@@ -139,14 +172,15 @@ export function parseConfig(text: string | null | undefined): { config: Governan
         return bad;
       }
       out.enabled = v;
-    } else {
-      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
-        const bad = configError();
-        bad.error = `governance.json: ${key} 须为非负数字`;
-        return bad;
-      }
-      (out as unknown as Record<string, number | boolean>)[key] = v;
+      continue;
     }
+    const range = CONFIG_RANGES[key as Exclude<keyof GovernanceConfig, "enabled">];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < range[0] || v > range[1]) {
+      const bad = configError();
+      bad.error = `governance.json: ${key} 须为 ${range[0]}–${range[1]} 的整数`;
+      return bad;
+    }
+    (out as unknown as Record<string, number | boolean>)[key] = v;
   }
   return { config: out, error: null };
 }
@@ -162,10 +196,34 @@ export function governancePaths(home: string) {
   const root = path.join(home, "governance");
   return {
     config: path.join(home, "governance.json"),
-    state: path.join(root, "state.json"),
+    stateDir: path.join(root, "state"),
     audit: path.join(root, "audit.jsonl"),
     compactState: path.join(root, "compact-state.json"),
   };
+}
+
+/** 每会话状态文件：sessionKey 安全化（防路径分隔符）+ 独立文件（多会话互不覆盖）。 */
+export function stateFileFor(stateDir: string, sessionKey: string): string {
+  const safe = sessionKey.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "session";
+  return path.join(stateDir, `${safe}.json`);
+}
+
+/** 原子写文件（tmp + rename，不产生半写）；失败不抛（返回 false）。 */
+export function atomicWriteFile(file: string, content: string): boolean {
+  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, content, "utf8");
+    fs.renameSync(tmp, file);
+    return true;
+  } catch {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // ignore
+    }
+    return false;
+  }
 }
 
 /** 审计追加（best-effort：写失败不阻塞主流程）。 */
@@ -194,11 +252,17 @@ export const FOCUS_TEMPLATE =
   "在途任务/规格/方案/记录/结论文件指针；未闭环 DoD、阻塞与待裁决事项；下一步动作。" +
   "丢弃：逐轮审查长文、大工具输出与日志、已闭环细节。";
 
-/** 契约重读文本：会话治理重载，不是任务分派；无上线确认/回执要求。 */
+/** 契约重读文本：会话治理重载，不是任务分派；无上线确认/回执要求。
+ * `<role>` 为占位符，发送前由 renderReloadText(role) 替换为实际角色名。 */
 export const RELOAD_TEXT =
   "会话治理重载（不是任务分派）：请重读 ~/.config/coherd/CONTRACT.md 与你自己角色的 " +
   "~/.config/coherd/<role>.md 正文，恢复角色身份与条款记忆；" +
   "重读完成后即结束本回合待机。本消息不要求上线确认或回执。";
+
+/** 渲染重读文本：把 `<role>` 占位符替换为已解析的实际角色名（不残留字面占位符）。 */
+export function renderReloadText(role: string): string {
+  return RELOAD_TEXT.replace(/<role>/g, role);
+}
 
 /** 重读投递方式：溢出重试（willRetry）→ followUp 排在其后；否则空闲立即、流式 followUp。 */
 export function reloadSendOptions(willRetry: boolean, isIdle: boolean): { deliverAs?: "followUp" } {
@@ -419,7 +483,10 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
   let config: GovernanceConfig = { ...DEFAULT_CONFIG };
   let state: GovState | null = null;
   let paths: ReturnType<typeof governancePaths> | null = null;
-  let pendingAuto = false;
+  // 本次扩展发起压缩的动作原因（auto/backstop）；用于记账（硬底档与自动档同等计入）与审计 actionReason
+  let pendingAction: "auto" | "backstop" | null = null;
+  // 待投递的契约重读令牌（每压缩一次一个）；只在宿主确认空闲的安全点投递，不在压缩中窗口发送
+  let pendingReload: { willRetry: boolean } | null = null;
 
   const audit = (event: string, detail?: Record<string, unknown>) => {
     if (!paths) return;
@@ -434,12 +501,8 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
 
   const persist = () => {
     if (!paths || !state) return;
-    try {
-      fs.mkdirSync(path.dirname(paths.state), { recursive: true });
-      fs.writeFileSync(paths.state, JSON.stringify(state, null, 2), "utf8");
-    } catch {
-      // 写失败不阻塞主流程
-    }
+    // 每会话独立状态文件 + 原子替换（tmp + rename，不产生半写）；写失败不阻塞主流程
+    atomicWriteFile(stateFileFor(paths.stateDir, state.sessionKey), JSON.stringify(state, null, 2));
   };
 
   const notifyUser = (ctx: ExtensionContext, message: string, level: "info" | "warning" | "error") => {
@@ -460,6 +523,33 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     }
   };
 
+  // 安全点投递契约重读：仅在宿主空闲且无排队消息时提交（不在压缩进行中窗口内发送）；
+  // 成功/失败如实审计（同步招错或返回 promise reject 都记 reload_failed，不写成功审计）。
+  const flushPendingReload = (ctx: ExtensionContext): boolean => {
+    if (!pendingReload || !role) return false;
+    if (!safeBoundary(ctx)) return false; // 仍在压缩中/有排队续跑 → 保留 pending，等下一个安全点
+    const token = pendingReload;
+    pendingReload = null;
+    try {
+      const opts = reloadSendOptions(token.willRetry, ctx.isIdle());
+      // `<role>` 占位符替换为实际角色名（不残留字面占位符）
+      const ret = pi.sendUserMessage(RELOAD_TEXT.replace("<role>", role), opts) as unknown;
+      const info = { willRetry: token.willRetry, mode: opts.deliverAs ?? "immediate" };
+      if (ret && typeof (ret as Promise<void>).then === "function") {
+        (ret as Promise<void>).then(
+          () => audit("reload_triggered", info),
+          (e: unknown) => audit("reload_failed", { error: (e as Error)?.message ?? String(e) }),
+        );
+      } else {
+        audit("reload_triggered", info);
+      }
+      return true;
+    } catch (e) {
+      audit("reload_failed", { error: (e as Error)?.message ?? String(e) });
+      return false;
+    }
+  };
+
   const evaluateAndAct = (ctx: ExtensionContext, usage: ContextUsageLike) => {
     if (!state) return;
     const ev = evaluate(state, config, usage, Date.now());
@@ -476,20 +566,25 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
         audit("cap_skip");
         break;
       case "compact": {
-        const isAuto = ev.action.reason === "auto";
-        pendingAuto = isAuto;
+        // 硬底档与自动档同等记账（autoCount / 冷却起点 / 回顶等待）；pendingAction 记本次发起原因
+        pendingAction = ev.action.reason;
         audit("compact_request", { reason: ev.action.reason, percent: usage.percent, tokens: usage.tokens });
         try {
           ctx.compact({
             customInstructions: FOCUS_TEMPLATE,
-            onError: (err: Error) => {
-              pendingAuto = false;
-              audit("compact_failed", { error: err?.message ?? String(err) });
-              notifyUser(ctx, `coherd 自治理：自动压缩失败（${err?.message ?? "unknown"}）；${visibleChannel()}`, "error");
+            onComplete: () => {
+              // 宿主清压缩态后才回调 onComplete → 安全点投递待重读（恰一次）
+              flushPendingReload(ctx);
+            },
+            onError: () => {
+              // 失败单通道：上报由 session_compact_failed 事件统一处理，回调只清理待定状态
+              pendingAction = null;
             },
           });
         } catch (e) {
-          pendingAuto = false;
+          // 同步招错（宿主不会发失败事件）→ 此处单点上报
+          pendingAction = null;
+          pendingReload = null;
           audit("compact_failed", { error: (e as Error)?.message ?? String(e) });
           notifyUser(ctx, `coherd 自治理：自动压缩调用异常；${visibleChannel()}`, "error");
         }
@@ -506,14 +601,17 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     if (role) return true; // 已激活即锁定，不重复初始化
     if (!paths) return false;
     const env = process.env as ActivationEnv;
-    const agents = await lookupAgents(env.HERDR_SOCKET_PATH);
+    // 显式角色源优先：有显式 env 时不查宿主 socket（零 socket 调用）；
+    // 显式源已设但均无法解析 → resolveActivation 返回 null，不回落每事件 socket 查询
+    const explicit = hasExplicitActivationSource(env);
+    const agents = explicit ? null : await lookupAgents(env.HERDR_SOCKET_PATH);
     const resolved = resolveActivation(env, agents);
     if (!resolved) return false;
     role = resolved;
     const sessionKey = String(ctx.sessionManager.getSessionId?.() ?? "session");
     let loaded: GovState | null = null;
     try {
-      const raw = JSON.parse(fs.readFileSync(paths.state, "utf8"));
+      const raw = JSON.parse(fs.readFileSync(stateFileFor(paths.stateDir, sessionKey), "utf8"));
       if (raw && raw.sessionKey === sessionKey) loaded = raw as GovState;
     } catch {
       loaded = null;
@@ -548,6 +646,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       if (!(await tryActivate(ctx))) return; // 未激活：零副作用（不读 usage、不写 state、不压缩）
     }
     if (!state) return;
+    flushPendingReload(ctx); // 上一个压缩的待重读：安全点投递（恰一次）
     const usage = ctx.getContextUsage() as ContextUsageLike | undefined;
     if (usage && state.awaitingNewReading) {
       const r = onNewReading(state, config, usage);
@@ -587,6 +686,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       if (!(await tryActivate(ctx))) return; // 未激活：零副作用
     }
     if (!state) return;
+    flushPendingReload(ctx); // 上一个压缩的待重读：安全点投递（含溢出重试结束后的首个 settled）
     if (state.stuckCount >= config.stuckTurns) return; // 卡住不压
     const usage = ctx.getContextUsage() as ContextUsageLike | undefined;
     if (usage && safeBoundary(ctx)) evaluateAndAct(ctx, usage);
@@ -594,27 +694,40 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
 
   pi.on("session_compact", async (event: { reason: string; willRetry?: boolean }, ctx: ExtensionContext) => {
     if (!role) return;
+    // 审计记自家动作原因（auto/backstop）优先于宿主事件通用 reason（manual/overflow/threshold）
+    const actionReason = pendingAction ?? event.reason;
     if (state) {
-      const isAuto = pendingAuto;
-      pendingAuto = false;
+      // 硬底档与自动档同等记账（autoCount/冷却起点/回顶等待）
+      const isAuto = pendingAction === "auto" || pendingAction === "backstop";
+      pendingAction = null;
       state = onCompactComplete(state, config, Date.now(), { auto: isAuto });
       persist();
-      audit("compact_complete", { reason: event.reason, willRetry: !!event.willRetry, auto: isAuto });
+      audit("compact_complete", {
+        reason: event.reason,
+        actionReason,
+        willRetry: !!event.willRetry,
+        auto: isAuto,
+      });
+    } else {
+      pendingAction = null;
     }
-    // 任何来源压缩完成 → 进程内主动触发一次契约重读回合（无上线确认要求）
-    try {
-      const isIdle = ctx ? ctx.isIdle() : true;
-      const opts = reloadSendOptions(!!event.willRetry, isIdle);
-      pi.sendUserMessage(RELOAD_TEXT, opts);
-      audit("reload_triggered", { willRetry: !!event.willRetry, mode: opts.deliverAs ?? "immediate" });
-    } catch (e) {
-      audit("reload_failed", { error: (e as Error)?.message ?? String(e) });
-    }
+    // 任何来源压缩完成 → 记待重读；绝不在本事件（压缩进行中窗口）内同步发送：
+    //   · 扩展自身发起：由 ctx.compact 的 onComplete（宿主已清压缩态）投递；
+    //   · 外部/手动/非重试：本事件返回后一拍（一次性宏任务）尝试安全点；
+    //   · 溢出重试（willRetry）：等重试结束后的 agent_settled / turn_end 安全点。
+    // 若届时仍非空闲，pending 保留到下一个安全事件；每压缩恰投递一次。
+    pendingReload = { willRetry: !!event.willRetry };
+    if (event.willRetry) return;
+    setTimeout(() => {
+      flushPendingReload(ctx);
+    }, 0);
   });
 
   pi.on("session_compact_failed", async (event: { reason: string; errorMessage?: string; aborted?: boolean }, ctx: ExtensionContext) => {
     if (!role) return;
-    pendingAuto = false;
+    // 失败单通道：清理待定状态（失败不重读），审计与通知只在此事件上报一次（onError 回调不重复上报）
+    pendingAction = null;
+    pendingReload = null;
     audit("compact_failed", {
       reason: event.reason,
       error: event.errorMessage ?? null,

@@ -26,6 +26,8 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 2. 否则按当前 pane 查 agent 名：`HERDR_PANE_ID` + `HERDR_SOCKET_PATH` 调 herdr `agent.list`（同 `push.py` 末级 fallback）；
 3. 角色解析：去 `<ws>-` 前缀（`HERDR_WORKSPACE_ID` 小写）→ `<role>[-<n>]` → `role ∈ {coordinator, executor, reviewer, libero, watcher, led, dev}`。
 
+**显式源优先**：显式角色源（`COHERD_ROLE` / `HERDR_AGENT_NAME`）合法时直接判定，**不查询宿主 socket**；显式源非法时按上列顺序回落下一源；显式源已设但均无法解析 → 返回无法判定，**不回落每事件 socket 查询**（避免非激活会话每回合一次 socket 延迟）。
+
 非 coherd 会话、无法确定角色（无 env / 无 socket / socket 查询失败）→ **不激活**：不压缩、不注入重载消息、不写状态。
 未加载 watcher 等角色契约的外部会话即使名字巧合也不激活。
 
@@ -57,6 +59,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
   否则达自动档阈值且 `tokens ≥ minTokens` 且已武装 → 自动档；否则达 `softPercent` 且软档已武装 → 软提示档（只记录）。
 - **滞回**：自动档/软提示档各有一个武装位；触发即解除武装，百分比回落到 `对应阈值 − hysteresisMargin` 以下才重新武装（阈值附近不抖动）。
 - **用户停用**（`enabled: false`）→ 一律不压、不软提示（只写一条停用审计可选，不触发动作）。
+- **配置校验**：`governance.json` 各数值必须为**整数**且在合理区间（百分比 0–100，自动/硬底档 1–100，次数/回合数 ≥1，分钟 0–10080，token 数 ≥0）；**未知配置键**不得静默忽略；任何非法 JSON / 类型错 / 非整数 / 越界 / 未知键 → 停用（`enabled: false`）+ 一次性通知用户 + 审计 `config_error`。
 
 ## 4. 安全边界门与卡住判据
 
@@ -83,7 +86,8 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
   **压缩完成事件当时的旧读数（上次请求用量）不得计数**——压缩后到下一次请求前读数不会更新（读数滞后）。
 - **熔断**：`backToBack ≥ maxBackToBack`（默认连续 3 次回顶）→ `breakerOpen = true`：停止一切自动压缩（含硬底档），并**一次性通知用户**（`hasUI` → `ui.notify` 错误级；无 UI → 审计记录即可见通道）；只发用户、不发 peer、不广播、不产生 standby。
 - **每会话上限**：`autoCount ≥ maxPerSession` → 不再自动压缩（记 `cap_skip`）。
-- **压缩失败/异常**：`session_compact_failed` → 审计记录（含 `errorMessage`）+ 一次性通知用户（`hasUI` → `ui.notify`；无 UI → 审计路径）；不自动重试。
+- **硬底档同等记账**：硬底档与自动档同等计入 `autoCount` / 回顶等待 / 冷却起点（冷却对她仍可越过触发）；达上限后再次触发硬底档返回 `cap_skip` 不发起压缩；审计 `actionReason` 区分 `auto` / `backstop` / `manual` / `overflow` / `threshold`（扩展自身动作原因优先于宿主事件通用 `reason`）。
+- **压缩失败/异常（单通道）**：统一由 `session_compact_failed` 事件上报一次——审计 `compact_failed`（含 `errorMessage`）+ 一次性通知用户（`hasUI` → `ui.notify`；无 UI → 审计路径）；`ctx.compact` 的 `onError` 回调只清理待定状态不重复上报；同步调用异常（宿主不会发事件时）在该处单点上报；不自动重试，失败不触发重读。
 
 ## 6. 焦点模板与契约重读（定义处）
 
@@ -102,18 +106,21 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 恢复角色身份与条款记忆；重读完成后即结束本回合待机。本消息不要求上线确认或回执。
 ```
 
-- 触发方式（`session_compact` 回调内，**立即主动触发**，不等外部第二条消息、不等下次任务唤醒）：
-  - `event.willRetry === true`（溢出恢复重试）→ `pi.sendUserMessage(RELOAD_TEXT, { deliverAs: "followUp" })`，排在重试之后；
-  - 否则空闲时 `pi.sendUserMessage(RELOAD_TEXT)` 立即触发；流式时 `{ deliverAs: "followUp" }`。
+- 文本中 `<role>` 为占位符，发送前替换为**已解析的实际角色名**（不残留字面占位符）；模板本身保持不含上线确认/回执要求。
+- **重读投递时点（安全点，恰一次）**：不得在宿主「压缩进行中」窗口（`session_compact` 事件内）同步投递（真实宿主会拒绝提交）；
+  - 扩展自身发起的压缩：由 `ctx.compact` 的 `onComplete` 回调投递（宿主已清压缩状态后的安全点）；
+  - 外部/手动/非重试压缩：事件返回后一拍（一次性宏任务，非轮询）尝试安全点，仅当宿主空闲且无排队消息时提交；
+  - 溢出重试（`willRetry`）：等重试结束后的安全事件（`agent_settled` / `turn_end`）投递，不打断重试；
+  - 仍非安全时 pending 保留到下一个安全事件；**每压缩恰投递一次**；投递失败（同步招错或 reject）审计 `reload_failed`，**不写成功审计**（成功才写 `reload_triggered`）。
 - 重读文本**不含上线确认/回执要求**（与启动握手分离）；压缩失败不触发重读。
-- 任何来源（自动 `threshold` / 手动 `manual` / 溢出 `overflow`）的压缩完成都触发重读。
+- 任何来源（自动 `auto`/`backstop` 与宿主 `threshold` / 手动 `manual` / 溢出 `overflow`）的压缩完成都触发重读。
 - 若压缩伴随溢出重试，重读排在重试之后，不打断重试。
 
 ## 7. 配置、状态与审计路径
 
 - 配置目录根：`${COHERD_CONFIG_HOME:-$HOME/.config/coherd}`。
-- 配置文件：`<配置根>/governance.json`（可选，缺省用 §3 默认值；只写要覆盖的键）。**配置解析失败**（非法 JSON/类型错误）→ 自动压缩停止（按停用处理）并一次性通知用户（`ui.notify` + 审计 `config_error`）。
-- 状态文件：`<配置根>/governance/state.json`（每会话：冷却时间、自动压缩次数、回顶计数、熔断状态、卡住计数、通知标志）。
+- 配置文件：`<配置根>/governance.json`（可选，缺省用 §3 默认值；只写要覆盖的键）。**配置解析失败**（非法 JSON/类型错/非整数/越界/未知键）→ 自动压缩停止（按停用处理）并一次性通知用户（`ui.notify` + 审计 `config_error`）。
+- 状态文件：**每会话独立文件** `<配置根>/governance/state/<sessionKey 安全化>.json`（内容：冷却时间、自动压缩次数、回顶计数、熔断状态、卡住计数、通知标志）；多会话并行互不覆盖，重载后按 sessionKey 恢复；写入用**原子替换**（临时文件 + 重命名，不产生半写）；sessionKey 中的非法字符替换为 `_` 防路径穿越。
 - 审计文件：`<配置根>/governance/audit.jsonl`（单行 JSON：`ts` / `session` / `role` / `event`（soft/compact_request/compact_complete/compact_failed/back_to_back/breaker/stuck/cooldown_skip/cap_skip/config_error 等）/`detail`）；**不含秘密**（不写消息正文、不写 API key）。
 - 外部兜底冷却记录：`<配置根>/governance/compact-state.json`（`{ "<peer>": {"last_compact_at": <epoch 秒>} }`）。
 - 以上全部写**配置目录**（不落业务仓库）；写入失败不阻塞主流程（以 best-effort 处理，不抛到角色回合里）。

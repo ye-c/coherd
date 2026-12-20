@@ -10,6 +10,9 @@ import {
   FOCUS_TEMPLATE,
   RELOAD_TEXT,
   appendAudit,
+  atomicWriteFile,
+  renderReloadText,
+  stateFileFor,
   autoThresholdPercent,
   configHome,
   evaluate,
@@ -303,7 +306,7 @@ describe("审计与路径", () => {
     const p = governancePaths("/home/u/.config/coherd");
     expect(p.config).toBe("/home/u/.config/coherd/governance.json");
     expect(p.audit).toBe("/home/u/.config/coherd/governance/audit.jsonl");
-    expect(p.state).toBe("/home/u/.config/coherd/governance/state.json");
+    expect(p.stateDir).toBe("/home/u/.config/coherd/governance/state");
     expect(p.compactState).toBe("/home/u/.config/coherd/governance/compact-state.json");
   });
 
@@ -327,30 +330,48 @@ import * as path from "node:path";
 
 type Handler = (event: any, ctx: any) => Promise<void> | void;
 
-function makeHarness() {
+interface FakeCompactOptions {
+  customInstructions?: string;
+  onComplete?: (result: unknown) => void;
+  onError?: (err: Error) => void;
+}
+
+function makeHarness(sessionId = "sess-1") {
   const handlers: Record<string, Handler> = {};
   const sent: Array<{ text: string; opts: unknown }> = [];
   const notifies: Array<{ msg: string; level: string }> = [];
   let compactCalls = 0;
   let idle = true;
+  let compacting = false;
+  let rejectPrompt = false;
+  let lastCompactOptions: FakeCompactOptions | null = null;
   const pi = {
     on: (name: string, fn: Handler) => {
       handlers[name] = fn;
     },
     sendUserMessage: (text: string, opts?: unknown) => {
+      // 模拟真实宿主：压缩进行中窗口提交 prompt 被拒（rejectPrompt 用于模拟其他提交被拒场景）
+      if (compacting || rejectPrompt) {
+        throw new Error("Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.");
+      }
       sent.push({ text, opts: opts ?? {} });
     },
   };
   const ctx = {
     hasUI: true,
-    isIdle: () => idle,
+    isIdle: () => idle && !compacting,
     hasPendingMessages: () => false,
-    getContextUsage: () => ({ tokens: 40_000, contextWindow: 200_000, percent: 20 }),
-    compact: () => {
+    getContextUsage: () => ({ tokens: 40_000, contextWindow: 200_000, percent: 20 }) as {
+      tokens: number | null;
+      contextWindow: number;
+      percent: number | null;
+    },
+    compact: (options?: FakeCompactOptions) => {
       compactCalls += 1;
+      lastCompactOptions = options ?? null;
     },
     ui: { notify: (msg: string, level: string) => notifies.push({ msg, level }) },
-    sessionManager: { getSessionId: () => "sess-1" },
+    sessionManager: { getSessionId: () => sessionId },
   };
   return {
     pi,
@@ -359,6 +380,13 @@ function makeHarness() {
     sent,
     notifies,
     compactCallsRef: () => compactCalls,
+    compactOptions: () => lastCompactOptions,
+    setCompacting: (v: boolean) => {
+      compacting = v;
+    },
+    setRejectPrompt: (v: boolean) => {
+      rejectPrompt = v;
+    },
     setIdle: (v: boolean) => {
       idle = v;
     },
@@ -405,29 +433,44 @@ describe("接线（伪 pi/ctx）", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test("session_compact → 立即主动重读（文本无上线确认要求）", async () => {
+  test("session_compact → 压缩中窗口不发送，安全点恰重读一次（角色占位符已替换）", async () => {
     const h = makeHarness();
     coherdGovernance(h.pi as any);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
     await withEnv({ COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined }, async () => {
       await h.handlers.session_start({}, h.ctx);
+      h.setCompacting(true); // 宿主压缩进行中：提交 prompt 会被拒
       await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+      expect(h.sent.length).toBe(0); // 窗口内绝不发送
+      h.setCompacting(false); // 宿主清压缩态
+      await new Promise((r) => setTimeout(r, 5)); // 一次性宏任务后的安全点
+      expect(h.sent.length).toBe(1);
+      expect(h.sent[0].text).toBe(renderReloadText("executor"));
+      expect(h.sent[0].text).toContain("executor.md");
+      expect(h.sent[0].text).not.toContain("<role>");
+      expect(h.sent[0].opts).toEqual({});
+      // 后续安全事件不重复投递（每压缩恰一次）
+      await h.handlers.agent_settled({}, h.ctx);
+      expect(h.sent.length).toBe(1);
     });
-    expect(h.sent.length).toBe(1);
-    expect(h.sent[0].text).toBe(RELOAD_TEXT);
-    expect(h.sent[0].opts).toEqual({});
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test("溢出重试 willRetry → followUp 排队到重试之后", async () => {
+  test("溢出重试 willRetry → 等重试结束的安全事件再以 followUp 投递", async () => {
     const h = makeHarness();
     coherdGovernance(h.pi as any);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
     await withEnv({ COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined }, async () => {
       await h.handlers.session_start({}, h.ctx);
+      h.setCompacting(true);
       await h.handlers.session_compact({ reason: "overflow", willRetry: true }, h.ctx);
+      h.setCompacting(false);
+      await new Promise((r) => setTimeout(r, 5));
+      expect(h.sent.length).toBe(0); // 不打断重试
+      await h.handlers.agent_settled({}, h.ctx);
+      expect(h.sent.length).toBe(1);
+      expect(h.sent[0].opts).toEqual({ deliverAs: "followUp" });
     });
-    expect(h.sent[0].opts).toEqual({ deliverAs: "followUp" });
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -448,12 +491,13 @@ describe("接线（伪 pi/ctx）", () => {
     const h = makeHarness();
     coherdGovernance(h.pi as any);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
-    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify({ autoPercent: 0, autoPercentSmallWindow: 0, minTokens: 0 }));
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify({ autoPercent: 1, autoPercentSmallWindow: 1, minTokens: 0 }));
     await withEnv({ COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined }, async () => {
       await h.handlers.session_start({}, h.ctx);
       await h.handlers.agent_settled({}, h.ctx);
     });
     expect(h.compactCallsRef()).toBe(1);
+    expect(h.compactOptions()?.customInstructions).toBe(FOCUS_TEMPLATE);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -476,7 +520,7 @@ describe("卡住不压（evaluate 门）", () => {
 });
 
 describe("接线：卡住不压（不调 ctx.compact）", () => {
-  const LOW = { autoPercent: 0, autoPercentSmallWindow: 0, minTokens: 0, backstopPercent: 99 };
+  const LOW = { autoPercent: 1, autoPercentSmallWindow: 1, minTokens: 0, backstopPercent: 99 };
 
   async function setup(cfg: Record<string, unknown>) {
     const h = makeHarness();
@@ -590,7 +634,7 @@ function auditEvents(dir: string): string[] {
   }
 }
 
-const LOW_THRESHOLD = { autoPercent: 0, autoPercentSmallWindow: 0, minTokens: 0, backstopPercent: 99 };
+const LOW_THRESHOLD = { autoPercent: 1, autoPercentSmallWindow: 1, minTokens: 0, backstopPercent: 99 };
 
 describe("激活时序：事件驱动重试（issue #35）", () => {
   test("启动解析失败 → 后续事件重试成功 → activated 恰一次且锁定不再重查", async () => {
@@ -615,7 +659,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
         await h.handlers.session_start({}, h.ctx);
         // 启动时不能激活：无 activated、无 state、无 compact
         expect(auditEvents(dir)).toEqual([]);
-        expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(false);
+        expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(false);
         expect(h.compactCallsRef()).toBe(0);
 
         // rename 后：后续 turn_end 事件可查到 <ws>-<role>
@@ -623,7 +667,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
         await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
         // 激活后再走该事件原有治理逻辑（低阈值 → 同事件触发 compact_request）；activated 先于它
         expect(auditEvents(dir)[0]).toBe("activated");
-        expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(true);
+        expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(true);
 
         // 已锁定：后续边界事件不再重查、不重复写 activated
         const callsAfter = fake.calls;
@@ -693,7 +737,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
     expect(h.sent.length).toBe(0);
     expect(h.notifies.length).toBe(0);
     expect(auditEvents(dir)).toEqual([]);
-    expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -718,7 +762,7 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
     );
     expect(h.compactCallsRef()).toBe(0);
     expect(auditEvents(dir)).toEqual([]);
-    expect(fs.existsSync(path.join(dir, "governance", "state.json"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "governance", "state", "sess-1.json"))).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -739,11 +783,350 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
         await h.handlers.agent_settled({}, h.ctx);
         await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
         expect(auditEvents(dir).filter((e) => e === "activated").length).toBe(1);
-        const state = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state.json"), "utf8"));
+        const state = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state", "sess-1.json"), "utf8"));
         expect(state.sessionKey).toBe("sess-1");
         expect(state.autoArmed).toBe(false);
       },
     );
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// ── 高危缺陷修复（issue #36）：硬底档记账 / 可靠重读 / 每会话状态 / 失败单通道 / 激活顺序 / 配置校验 ──
+function auditEntries(dir: string): Array<Record<string, any>> {
+  try {
+    return fs
+      .readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((ln) => JSON.parse(ln));
+  } catch {
+    return [];
+  }
+}
+
+const H_BOOT_CFG = { autoPercent: 1, autoPercentSmallWindow: 1, minTokens: 0, backstopPercent: 99 };
+
+async function boot(cfg: Record<string, unknown>, sessionId = "sess-1") {
+  const h = makeHarness(sessionId);
+  coherdGovernance(h.pi as any);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+  fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+  await withEnv(
+    { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+    async () => {
+      await h.handlers.session_start({}, h.ctx);
+    },
+  );
+  return { h, dir };
+}
+
+describe("H1 硬底档同等记账（上限 / 回顶 / 熔断 / actionReason）", () => {
+  test("硬底档计入 autoCount；maxPerSession=1 第二次 cap_skip 不再压缩；审计 actionReason=backstop", async () => {
+    const { h, dir } = await boot({
+      backstopPercent: 75,
+      autoPercent: 99,
+      autoPercentSmallWindow: 99,
+      minTokens: 0,
+      maxPerSession: 1,
+    });
+    h.setUsage({ tokens: 160_000, contextWindow: 200_000, percent: 80 });
+    await h.handlers.agent_settled({}, h.ctx);
+    expect(h.compactCallsRef()).toBe(1);
+    h.setCompacting(true);
+    await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+    h.setCompacting(false);
+    await new Promise((r) => setTimeout(r, 5));
+    const st = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state", "sess-1.json"), "utf8"));
+    expect(st.autoCount).toBe(1);
+    expect(st.awaitingNewReading).toBe(true);
+    expect(st.lastAutoCompactAt).not.toBeNull();
+    const complete = auditEntries(dir).find((e) => e.event === "compact_complete");
+    expect(complete?.actionReason).toBe("backstop");
+    expect(complete?.auto).toBe(true);
+    // 第二次安全边界：达上限 → cap_skip，不再发起压缩
+    await h.handlers.agent_settled({}, h.ctx);
+    expect(h.compactCallsRef()).toBe(1);
+    expect(auditEvents(dir)).toContain("cap_skip");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("硬底档连续 3 次新读数回顶 → 熔断并只通知一次，熔断后不再压", async () => {
+    const { h, dir } = await boot({
+      backstopPercent: 50,
+      autoPercent: 1,
+      autoPercentSmallWindow: 1,
+      minTokens: 0,
+      maxPerSession: 99,
+      maxBackToBack: 3,
+      hysteresisMargin: 0,
+      cooldownMinutes: 0,
+    });
+    h.setUsage({ tokens: 160_000, contextWindow: 200_000, percent: 80 });
+    for (let i = 0; i < 3; i++) {
+      await h.handlers.agent_settled({}, h.ctx);
+      h.setCompacting(true);
+      await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+      h.setCompacting(false);
+      await new Promise((r) => setTimeout(r, 5));
+      // 压缩后新请求读数（idle=false 模拟回合内，只计回顶不评估边界）
+      h.setIdle(false);
+      await h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx);
+      h.setIdle(true);
+    }
+    const st = JSON.parse(fs.readFileSync(path.join(dir, "governance", "state", "sess-1.json"), "utf8"));
+    expect(st.breakerOpen).toBe(true);
+    expect(h.notifies.filter((n) => n.msg.includes("熔断")).length).toBe(1);
+    expect(auditEvents(dir).filter((e) => e === "breaker").length).toBe(1);
+    const before = h.compactCallsRef();
+    await h.handlers.agent_settled({}, h.ctx);
+    expect(h.compactCallsRef()).toBe(before);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("审计 actionReason 记扩展自身动作原因 auto（宿主事件 reason=manual 不混淆）", async () => {
+    const { h, dir } = await boot(H_BOOT_CFG);
+    h.setUsage({ tokens: 40_000, contextWindow: 200_000, percent: 20 });
+    await h.handlers.agent_settled({}, h.ctx);
+    expect(h.compactCallsRef()).toBe(1);
+    h.setCompacting(true);
+    await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+    h.setCompacting(false);
+    await new Promise((r) => setTimeout(r, 5));
+    const complete = auditEntries(dir).find((e) => e.event === "compact_complete");
+    expect(complete?.reason).toBe("manual");
+    expect(complete?.actionReason).toBe("auto");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("H2 可靠重读投递（压缩中不发送 / 安全点恰一次 / 失败审计）", () => {
+  test("扩展自身压缩：压缩中窗口不发送，onComplete 安全点恰投递一次", async () => {
+    const { h, dir } = await boot(H_BOOT_CFG);
+    h.setUsage({ tokens: 40_000, contextWindow: 200_000, percent: 20 });
+    await h.handlers.agent_settled({}, h.ctx);
+    expect(h.compactCallsRef()).toBe(1);
+    const opts = h.compactOptions();
+    expect(typeof opts?.onComplete).toBe("function");
+    h.setCompacting(true); // 宿主派发 session_compact 时仍处于压缩中
+    await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(h.sent.length).toBe(0); // 压缩中窗口绝不发送
+    h.setCompacting(false); // 宿主清态后回调 onComplete
+    opts?.onComplete?.({});
+    expect(h.sent.length).toBe(1);
+    expect(h.sent[0].text).toBe(renderReloadText("executor"));
+    await h.handlers.agent_settled({}, h.ctx);
+    expect(h.sent.length).toBe(1); // 不重复
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("发送被拒 → 审计 reload_failed 且不写 reload_triggered", async () => {
+    const { h, dir } = await boot({});
+    h.setRejectPrompt(true); // 宿主空闲但拒绝提交 prompt
+    await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(h.sent.length).toBe(0);
+    expect(auditEvents(dir)).toContain("reload_failed");
+    expect(auditEvents(dir)).not.toContain("reload_triggered");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("M3 每会话状态隔离 + 原子写 + 重载恢复", () => {
+  test("stateFileFor 安全化 + atomicWriteFile 原子替换无临时残留", () => {
+    expect(stateFileFor("/d", "a/b c")).toBe("/d/a_b_c.json");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-atomic-"));
+    const file = path.join(dir, "s.json");
+    expect(atomicWriteFile(file, '{"x":1}')).toBe(true);
+    expect(fs.readFileSync(file, "utf8")).toBe('{"x":1}');
+    expect(fs.readdirSync(dir)).toEqual(["s.json"]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("两会话状态互不覆盖；重载后恢复本会话状态", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 1, autoPercentSmallWindow: 1, minTokens: 0, backstopPercent: 99, maxPerSession: 1 };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const bootSession = async (sessionId: string) => {
+      const h = makeHarness(sessionId);
+      coherdGovernance(h.pi as any);
+      await withEnv(
+        { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+        async () => {
+          await h.handlers.session_start({}, h.ctx);
+        },
+      );
+      return h;
+    };
+
+    // 会话 A：触发一次自动压缩并完成
+    const ha = await bootSession("sess-a");
+    ha.setUsage({ tokens: 40_000, contextWindow: 200_000, percent: 20 });
+    await ha.handlers.agent_settled({}, ha.ctx);
+    ha.setCompacting(true);
+    await ha.handlers.session_compact({ reason: "manual", willRetry: false }, ha.ctx);
+    ha.setCompacting(false);
+    await new Promise((r) => setTimeout(r, 5));
+
+    // 会话 B：独立文件，不改 A
+    const hb = await bootSession("sess-b");
+    await hb.handlers.turn_end({ toolResults: [{ isError: false }] }, hb.ctx);
+    const aFile = path.join(dir, "governance", "state", "sess-a.json");
+    const bFile = path.join(dir, "governance", "state", "sess-b.json");
+    const aState = JSON.parse(fs.readFileSync(aFile, "utf8"));
+    const bState = JSON.parse(fs.readFileSync(bFile, "utf8"));
+    expect(aState.autoCount).toBe(1);
+    expect(bState.autoCount).toBe(0);
+    expect(bState.sessionKey).toBe("sess-b");
+
+    // 重载会话 A：恢复旧状态（autoCount 仍 1；新进展只改 stuckCount 不清计数）
+    const ha2 = await bootSession("sess-a");
+    ha2.setIdle(false);
+    await ha2.handlers.turn_end({ toolResults: [] }, ha2.ctx);
+    const reloaded = JSON.parse(fs.readFileSync(aFile, "utf8"));
+    expect(reloaded.autoCount).toBe(1);
+    expect(reloaded.stuckCount).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("M5 失败单通道（事件 + onError 不重复）", () => {
+  test("同时触发失败事件与 onError → 通知 1 条、compact_failed 审计 1 条", async () => {
+    const { h, dir } = await boot(H_BOOT_CFG);
+    h.setUsage({ tokens: 40_000, contextWindow: 200_000, percent: 20 });
+    await h.handlers.agent_settled({}, h.ctx);
+    const opts = h.compactOptions();
+    await h.handlers.session_compact_failed({ reason: "manual", errorMessage: "boom", aborted: false }, h.ctx);
+    opts?.onError?.(new Error("boom"));
+    expect(h.notifies.filter((n) => n.msg.includes("压缩失败")).length).toBe(1);
+    expect(auditEvents(dir).filter((e) => e === "compact_failed").length).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("FR5 激活顺序（显式 env 优先 / 不查 socket / 非法回落）", () => {
+  test("显式 env 命中 → 零 socket 调用", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-env-"));
+    const sock = path.join(dir, "herdr.sock");
+    const fake: FakeHerdr = { agents: [{ pane_id: "p1", name: "w9-executor" }], calls: 0 };
+    const srv = await startFakeHerdr(sock, fake);
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: "executor",
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: sock,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+      },
+    );
+    expect(fake.calls).toBe(0);
+    expect(auditEvents(dir)).toContain("activated");
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("COHERD_ROLE 非法 → 回落 HERDR_AGENT_NAME（仍不查 socket）", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-env-"));
+    const sock = path.join(dir, "herdr.sock");
+    const fake: FakeHerdr = { agents: [], calls: 0 };
+    const srv = await startFakeHerdr(sock, fake);
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: "bogus-role",
+        HERDR_AGENT_NAME: "w9-executor",
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_SOCKET_PATH: sock,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+      },
+    );
+    expect(auditEvents(dir)).toContain("activated");
+    expect(fake.calls).toBe(0);
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("显式 env 存在但无法解析 → 不回落每事件 socket 查询、保持未激活", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-env-"));
+    const sock = path.join(dir, "herdr.sock");
+    const fake: FakeHerdr = { agents: [{ pane_id: "p1", name: "w9-executor" }], calls: 0 };
+    const srv = await startFakeHerdr(sock, fake);
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: "bogus-role",
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: sock,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        await h.handlers.turn_end({ toolResults: [] }, h.ctx);
+        await h.handlers.agent_settled({}, h.ctx);
+      },
+    );
+    expect(fake.calls).toBe(0);
+    expect(auditEvents(dir)).toEqual([]);
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("FR6 配置校验与重载文本占位符", () => {
+  test("非整数 → 停用 + error", () => {
+    const r = parseConfig(JSON.stringify({ stuckTurns: 0.5 }));
+    expect(r.error).not.toBeNull();
+    expect(r.config.enabled).toBe(false);
+  });
+
+  test("越界 → 停用 + error", () => {
+    const r = parseConfig(JSON.stringify({ autoPercent: 999 }));
+    expect(r.error).not.toBeNull();
+    expect(r.config.enabled).toBe(false);
+  });
+
+  test("负值 → 停用 + error", () => {
+    const r = parseConfig(JSON.stringify({ cooldownMinutes: -1 }));
+    expect(r.error).not.toBeNull();
+    expect(r.config.enabled).toBe(false);
+  });
+
+  test("未知配置键 → 停用 + error 列出键名", () => {
+    const r = parseConfig(JSON.stringify({ autoPercnt: 60 }));
+    expect(r.error).not.toBeNull();
+    expect(r.error).toContain("未知配置键");
+    expect(r.error).toContain("autoPercnt");
+    expect(r.config.enabled).toBe(false);
+  });
+
+  test("合法边界值通过", () => {
+    const r = parseConfig(
+      JSON.stringify({ autoPercent: 100, stuckTurns: 1, cooldownMinutes: 0, hysteresisMargin: 0 }),
+    );
+    expect(r.error).toBeNull();
+    expect(r.config.autoPercent).toBe(100);
+  });
+
+  test("重载文本渲染：<role> 替换为实际角色名，不残留占位符", () => {
+    const text = renderReloadText("executor");
+    expect(text).toContain("executor.md");
+    expect(text).not.toContain("<role>");
+    expect(RELOAD_TEXT).toContain("<role>");
   });
 });
