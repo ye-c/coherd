@@ -378,13 +378,18 @@ class RenderTest(unittest.TestCase):
         self.assertIn("stroke-dasharray", self.html)  # 幽灵虚线
 
     def test_graph_no_self_loop_and_deduped_edges(self):
-        lines = re.findall(r'<line x1="(\d+)" y1="(\d+)" x2="(\d+)" y2="(\d+)"', self.html)
-        self.assertTrue(lines)
-        for x1, y1, x2, y2 in lines:
-            self.assertFalse(x1 == x2 and y1 == y2, "同 item 内 ref 边被压成自环")
+        edges = re.findall(
+            r'<path d="([^"]+)" class="edge ([a-z_]+)( back)?"', self.html
+        )
+        self.assertEqual(4, len(edges))  # 去重后 4 条边全在图里
+        self.assertEqual(1, sum(1 for _, _, back in edges if back))  # 回边虚线保留
+        for d, _, _ in edges:
+            start = re.match(r"M ([\d.-]+) ([\d.-]+)", d)
+            end = re.search(r"L ([\d.-]+) ([\d.-]+)$", d)
+            self.assertTrue(start and end, "边路径必须是可绘制折线")
+            self.assertNotEqual(start.groups(), end.groups(), "同 item 内 ref 边被压成自环")
         rows = re.findall(r'<tr><td class="ref">', self.html)
         self.assertEqual(4, len(rows))  # 5 条输入边去重后 4 行
-        self.assertEqual(3, len(lines))  # 环上的 implements 边只在图中断开
 
     def test_cycle_and_ghost_do_not_hide_facts(self):
         self.assertIn(("阻塞", "issue:302"), self._deps())

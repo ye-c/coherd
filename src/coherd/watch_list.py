@@ -108,16 +108,21 @@ td.ref{font-family:var(--font-mono);white-space:nowrap}
 .legend .dep{border-color:var(--accent)}
 .legend .impl{border-color:var(--ok)}
 .legend .ghost{border-color:var(--ghost);border-top-style:dashed}
+.legend .back{border-color:var(--ink-2);border-top-style:dashed}
+.graph-note{margin:0 0 var(--sp-2);font-size:var(--step--1);color:var(--ink-2)}
 .graph-wrap{overflow-x:auto;background:var(--surface);border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:var(--sp-3)}
 .graph-wrap svg{display:block;font-family:var(--font-mono)}
+.stratum{fill:var(--band)}
 .node{fill:var(--surface);stroke:var(--ink);stroke-width:1.25}
 .node.ghost{fill:var(--paper);stroke:var(--ghost);stroke-dasharray:5 4}
 .node-label{font-family:var(--font-mono);font-size:12px;fill:var(--ink)}
 .ghost-label{font-size:11px;fill:var(--ink-2)}
-.edge{fill:none;stroke-width:1.5}
+.edge{fill:none;stroke-width:1.5;stroke-linejoin:round}
 .edge.depends_on{stroke:var(--accent)}
 .edge.implements{stroke:var(--ok)}
-.edge-label{font-size:11px;fill:var(--ink-2)}
+.edge.back{stroke-dasharray:5 4}
+.edge-tag-bg{fill:var(--surface)}
+.edge-label,.lane-label{font-size:11px;fill:var(--ink-2)}
 .arrow-depends_on{fill:var(--accent)}
 .arrow-implements{fill:var(--ok)}
 .foot{margin-top:var(--sp-5);padding:var(--sp-4) 0 var(--sp-5);border-top:1px solid var(--rule);color:var(--ink-2);font-size:var(--step--1)}
@@ -484,72 +489,303 @@ def _layers(
     return layer
 
 
+NODE_H = 44
+NODE_MIN_W = 132
+NODE_MAX_W = 264
+GRAPH_MARGIN = 24
+LANE_STEP = 18
+KIND_LABELS = {"depends_on": "依赖", "implements": "实现"}
+
+
+def _node_width(ref: str) -> int:
+    return max(NODE_MIN_W, min(NODE_MAX_W, len(ref) * 8 + 32))
+
+
+def _fit_text(ref: str, width: int) -> str:
+    limit = max(1, (width - 16) // 8)
+    return ref if len(ref) <= limit else ref[: limit - 1] + "…"
+
+
+def _spread(count: int, span: int, step: int = 14) -> list[float]:
+    """端口均匀摊开，返回相对中心的偏移，避免同节点多边重叠。"""
+    if count <= 1:
+        return [0.0] * max(count, 1)
+    gap = min(span, step * (count - 1)) / (count - 1)
+    return [(i - (count - 1) / 2) * gap for i in range(count)]
+
+
+def _rounded_path(points: list[tuple[float, float]], r: float = 6.0) -> str:
+    """正交折线 + 圆角，便于阅读分支走向。"""
+    pts: list[tuple[float, float]] = []
+    for p in points:
+        if not pts or abs(p[0] - pts[-1][0]) > 0.01 or abs(p[1] - pts[-1][1]) > 0.01:
+            pts.append(p)
+    d = [f"M {pts[0][0]:.1f} {pts[0][1]:.1f}"]
+    for i in range(1, len(pts) - 1):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[i + 1]
+        v1x, v1y = p1[0] - p0[0], p1[1] - p0[1]
+        v2x, v2y = p2[0] - p1[0], p2[1] - p1[1]
+        l1, l2 = abs(v1x) + abs(v1y), abs(v2x) + abs(v2y)
+        rr = min(r, l1 / 2, l2 / 2)
+        bx, by = p1[0] - v1x * rr / l1, p1[1] - v1y * rr / l1
+        ax, ay = p1[0] + v2x * rr / l2, p1[1] + v2y * rr / l2
+        d.append(f"L {bx:.1f} {by:.1f}")
+        d.append(f"Q {p1[0]:.1f} {p1[1]:.1f} {ax:.1f} {ay:.1f}")
+    d.append(f"L {pts[-1][0]:.1f} {pts[-1][1]:.1f}")
+    return " ".join(d)
+
+
+def _barycenter(neighbors: list[str], order: dict[str, int]) -> float:
+    vals = [order[n] for n in neighbors if n in order]
+    return sum(vals) / len(vals) if vals else float("inf")
+
+
+def _order_layers(
+    groups: dict[int, list[str]], dag_edges: list[dict]
+) -> dict[int, list[str]]:
+    """重心排序减少交叉：先自顶向下，再自底向上两轮。"""
+    preds: dict[str, list[str]] = {}
+    succs: dict[str, list[str]] = {}
+    for edge in dag_edges:
+        succs.setdefault(edge["from"], []).append(edge["to"])
+        preds.setdefault(edge["to"], []).append(edge["from"])
+    order = {n: i for lev in groups for i, n in enumerate(groups[lev])}
+    levels = sorted(groups)
+    for _ in range(2):
+        for lev in levels[1:]:
+            groups[lev].sort(key=lambda n: (_barycenter(preds.get(n, []), order), n))
+            for i, n in enumerate(groups[lev]):
+                order[n] = i
+        for lev in reversed(levels[:-1]):
+            groups[lev].sort(key=lambda n: (_barycenter(succs.get(n, []), order), n))
+            for i, n in enumerate(groups[lev]):
+                order[n] = i
+    return groups
+
+
 def _render_svg(edges: list[dict], known_refs: set[str]) -> str:
-    """静态分层图：节点按 ref，幽灵虚线，回边只断图不断事实。"""
+    """静态分层图：上层指向下层，长边/回边走右侧通道，事实不丢。"""
     if not edges:
         return '<p class="empty">暂无关系边</p>'
     nodes = sorted({e["from"] for e in edges} | {e["to"] for e in edges})
     back = _back_edges(nodes, edges)
-    edges = [e for e in edges if (e["from"], e["to"], e["kind"]) not in back]
-    layer = _layers(nodes, edges, back)
+    dag_edges = [e for e in edges if (e["from"], e["to"], e["kind"]) not in back]
+    layer = _layers(nodes, dag_edges, set())
     groups: dict[int, list[str]] = {}
     for node in nodes:
         groups.setdefault(layer[node], []).append(node)
-    node_w = {n: min(280, max(140, len(n) * 8 + 24)) for n in nodes}
-    node_h, gap_x, gap_y, margin = 40, 72, 24, 24
+    groups = _order_layers(groups, dag_edges)
+    levels = sorted(groups)
+    node_w = {n: _node_width(n) for n in nodes}
+    gap_x = 28
     row_w = {
-        lev: sum(node_w[n] for n in refs) + gap_x * (len(refs) - 1)
-        for lev, refs in groups.items()
+        lev: sum(node_w[n] for n in groups[lev]) + gap_x * (len(groups[lev]) - 1)
+        for lev in levels
     }
-    width = margin * 2 + max(row_w.values())
-    height = margin * 2 + (max(groups) + 1) * node_h + max(groups) * gap_y
-    positions: dict[str, tuple[int, int]] = {}
+    content_w = max(320, max(row_w.values()))
+
+    def _is_back(e: dict) -> bool:
+        return (e["from"], e["to"], e["kind"]) in back
+
+    def _is_long(e: dict) -> bool:
+        return not _is_back(e) and layer[e["to"]] > layer[e["from"]] + 1
+
+    lane_edges = sorted(
+        [e for e in edges if _is_back(e) or _is_long(e)],
+        key=lambda e: (e["from"], e["to"], e["kind"]),
+    )
+    lane_of = {id(e): i for i, e in enumerate(lane_edges)}
+    adj_edges = [e for e in dag_edges if layer[e["to"]] == layer[e["from"]] + 1]
+
+    # 每条边只从上/下边出入，靠间隙通道换列，避免直线穿过同层节点。
+    side_of: dict[int, tuple[str, str]] = {}
+    for e in edges:
+        lu, lv = layer[e["from"]], layer[e["to"]]
+        if _is_back(e):
+            side_of[id(e)] = ("top" if lu > 0 else "bottom", "top" if lv > 0 else "bottom")
+        else:
+            side_of[id(e)] = ("bottom", "top")
+    sides: dict[tuple[str, str], list[tuple[dict, str]]] = {}
+    for e in edges:
+        src_side, dst_side = side_of[id(e)]
+        sides.setdefault((e["from"], src_side), []).append((e, "src"))
+        sides.setdefault((e["to"], dst_side), []).append((e, "dst"))
+    port_off: dict[tuple[int, str], float] = {}
+    for (node, _side), items in sides.items():
+        items.sort(key=lambda it: (it[0]["from"], it[0]["to"], it[0]["kind"], it[1]))
+        for (e, role), off in zip(items, _spread(len(items), node_w[node] - 28)):
+            port_off[(id(e), role)] = off
+
+    pos_x: dict[str, int] = {}
+    for lev in levels:
+        x = GRAPH_MARGIN + (content_w - row_w[lev]) // 2
+        for ref in groups[lev]:
+            pos_x[ref] = x
+            x += node_w[ref] + gap_x
+
+    lane_start = GRAPH_MARGIN + content_w + 28
+    lane_count = len(lane_edges)
+    if lane_count:
+        width = lane_start + (lane_count - 1) * LANE_STEP + 36 + GRAPH_MARGIN
+    else:
+        width = GRAPH_MARGIN * 2 + content_w
+
+    def _lane_x(e: dict) -> int:
+        return lane_start + lane_of[id(e)] * LANE_STEP
+
+    def _src_x(e: dict) -> float:
+        return pos_x[e["from"]] + node_w[e["from"]] / 2 + port_off[(id(e), "src")]
+
+    def _dst_x(e: dict) -> float:
+        return pos_x[e["to"]] + node_w[e["to"]] / 2 + port_off[(id(e), "dst")]
+
+    def _lane_gaps(e: dict) -> tuple[int, int]:
+        lu, lv = layer[e["from"]], layer[e["to"]]
+        if _is_back(e):
+            return (lu - 1 if lu > 0 else 0), (lv - 1 if lv > 0 else 0)
+        return lu, lv - 1
+
+    # 每个层间隙的水平段共用通道池：相邻边 + 长边/回边进出段。
+    channels: dict[int, list[tuple[tuple, tuple[int, str]]]] = {}
+    for e in adj_edges:
+        sx, tx = _src_x(e), _dst_x(e)
+        key = (min(sx, tx), max(sx, tx), e["from"], e["to"], e["kind"])
+        channels.setdefault(layer[e["from"]], []).append((key, (id(e), "adj")))
+    for e in lane_edges:
+        src_gap, dst_gap = _lane_gaps(e)
+        sx, tx, lx = _src_x(e), _dst_x(e), _lane_x(e)
+        key_s = (min(sx, lx), max(sx, lx), e["from"], e["to"], e["kind"], "src")
+        key_d = (min(lx, tx), max(lx, tx), e["from"], e["to"], e["kind"], "dst")
+        channels.setdefault(src_gap, []).append((key_s, (id(e), "src")))
+        channels.setdefault(dst_gap, []).append((key_d, (id(e), "dst")))
+
+    gap_after = {
+        lev: max(64, 24 * len(channels.get(lev, [])) + 28) for lev in levels[:-1]
+    }
+    row_y: dict[int, int] = {}
+    y = GRAPH_MARGIN
+    for lev in levels:
+        row_y[lev] = y
+        y += NODE_H + gap_after.get(lev, 0)
+    content_h = y + GRAPH_MARGIN
+    pos = {ref: (pos_x[ref], row_y[layer[ref]]) for ref in nodes}
+
+    channel_y: dict[tuple[int, str], float] = {}
+    for lev, items in channels.items():
+        items.sort(key=lambda it: it[0])
+        top = row_y[lev] + NODE_H
+        gap = gap_after[lev]
+        for i, (_, key) in enumerate(items):
+            channel_y[key] = top + gap * (i + 1) / (len(items) + 1)
+
+    def _edge_title(e: dict) -> str:
+        return (
+            f'{e["from"]} → {e["to"]}（{KIND_LABELS[e["kind"]]}）'
+            f'来源：{e["source"]} · 核验：{e["last_verified_at"]}'
+        )
+
+    def _tag(x: float, y0: float, label: str, anchor: str) -> str:
+        w = len(label) * 11 + 8
+        rx = x - w / 2 if anchor == "middle" else x - 4
+        return (
+            f'<rect x="{rx:.1f}" y="{y0 - 9:.1f}" width="{w}" height="16" '
+            'rx="2" class="edge-tag-bg"/>'
+            f'<text x="{x:.1f}" y="{y0 + 4:.1f}" text-anchor="{anchor}" '
+            f'class="edge-label">{_esc(label)}</text>'
+        )
+
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
-        'role="img" aria-label="依赖关系图">',
-        '<defs>',
+        f'<svg viewBox="0 0 {width} {content_h}" width="{width}" height="{content_h}" '
+        'role="img" aria-label="分层依赖图">',
+        "<defs>",
     ]
-    for kind, css in (("depends_on", "depends_on"), ("implements", "implements")):
+    for kind in ("depends_on", "implements"):
         parts.append(
             f'<marker id="arrow-{kind}" viewBox="0 0 10 10" refX="9" refY="5" '
             f'markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
-            f'<path d="M 0 0 L 10 5 L 0 10 z" class="arrow-{css}"/></marker>'
+            f'<path d="M 0 0 L 10 5 L 0 10 z" class="arrow-{kind}"/></marker>'
         )
     parts.append("</defs>")
-    for lev in sorted(groups):
-        x = margin
-        y = margin + lev * (node_h + gap_y)
+    for idx, lev in enumerate(levels):
+        if idx % 2 == 1:
+            parts.append(
+                f'<rect x="{GRAPH_MARGIN - 8}" y="{row_y[lev] - 8}" '
+                f'width="{content_w + 16}" height="{NODE_H + 16}" '
+                'rx="2" class="stratum"/>'
+            )
+
+    tags: list[str] = []
+    for e in adj_edges:
+        u, v = pos[e["from"]], pos[e["to"]]
+        sx, tx = _src_x(e), _dst_x(e)
+        cy = channel_y[(id(e), "adj")]
+        d = _rounded_path([(sx, u[1] + NODE_H), (sx, cy), (tx, cy), (tx, v[1])])
+        parts.append(
+            f'<path d="{d}" class="edge {e["kind"]}" '
+            f'marker-end="url(#arrow-{e["kind"]})"><title>{_esc(_edge_title(e))}</title></path>'
+        )
+        label = KIND_LABELS[e["kind"]]
+        if abs(tx - sx) >= 34:
+            tags.append(_tag((sx + tx) / 2, cy, label, "middle"))
+        else:
+            tags.append(_tag(max(sx, tx) + 10, cy, label, "start"))
+
+    for e in lane_edges:
+        u, v = pos[e["from"]], pos[e["to"]]
+        src_side, dst_side = side_of[id(e)]
+        sx, tx, lx = _src_x(e), _dst_x(e), _lane_x(e)
+        sy = channel_y[(id(e), "src")]
+        dy = channel_y[(id(e), "dst")]
+        start = (sx, u[1] if src_side == "top" else u[1] + NODE_H)
+        end = (tx, v[1] if dst_side == "top" else v[1] + NODE_H)
+        points = [start, (sx, sy), (lx, sy), (lx, dy), (tx, dy), end]
+        is_back = _is_back(e)
+        cls = f'edge {e["kind"]}' + (" back" if is_back else "")
+        d = _rounded_path(points)
+        parts.append(
+            f'<path d="{d}" class="{cls}" '
+            f'marker-end="url(#arrow-{e["kind"]})"><title>{_esc(_edge_title(e))}</title></path>'
+        )
+        if is_back:
+            midy = (sy + dy) / 2
+            tags.append(
+                f'<g transform="rotate(-90 {lx:.1f} {midy:.1f})">'
+                f'<rect x="{lx - 15:.1f}" y="{midy - 8:.1f}" width="30" height="16" '
+                'rx="2" class="edge-tag-bg"/>'
+                f'<text x="{lx:.1f}" y="{midy + 4:.1f}" text-anchor="middle" '
+                'class="lane-label">回边</text></g>'
+            )
+        elif abs(lx - tx) >= 34:
+            tags.append(_tag((lx + tx) / 2, dy, KIND_LABELS[e["kind"]], "middle"))
+        else:
+            tags.append(_tag(lx + 10, dy, KIND_LABELS[e["kind"]], "start"))
+
+    for lev in levels:
         for ref in groups[lev]:
+            x, y0 = pos[ref]
             w = node_w[ref]
-            positions[ref] = (x, y)
-            klass = "node ghost" if ref not in known_refs else "node"
+            known = ref in known_refs
+            klass = "node" if known else "node ghost"
+            tip = ref if known else f"{ref}（幽灵端点：本页无对应条目）"
+            parts.append(f'<g><title>{_esc(tip)}</title>')
             parts.append(
-                f'<rect x="{x}" y="{y}" width="{w}" height="{node_h}" class="{klass}"/>'
+                f'<rect x="{x}" y="{y0}" width="{w}" height="{NODE_H}" '
+                f'class="{klass}"/>'
             )
-            parts.append(
-                f'<text x="{x + w // 2}" y="{y + 16}" text-anchor="middle" '
-                f'class="node-label">{_esc(ref)}</text>'
-            )
-            if ref not in known_refs:
+            if known:
                 parts.append(
-                    f'<text x="{x + w // 2}" y="{y + 31}" text-anchor="middle" '
-                    'class="ghost-label">幽灵端点</text>'
+                    f'<text x="{x + w // 2}" y="{y0 + 27}" text-anchor="middle" '
+                    f'class="node-label">{_esc(_fit_text(ref, w))}</text></g>'
                 )
-            x += w + gap_x
-    edge_label = {"depends_on": "依赖", "implements": "实现"}
-    for edge in edges:
-        x1, y1 = positions[edge["from"]]
-        x2, y2 = positions[edge["to"]]
-        start = x1 + node_w[edge["from"]]
-        parts.append(
-            f'<line x1="{start}" y1="{y1 + node_h // 2}" x2="{x2}" '
-            f'y2="{y2 + node_h // 2}" class="edge {edge["kind"]}" '
-            f'marker-end="url(#arrow-{edge["kind"]})"/>'
-        )
-        parts.append(
-            f'<text x="{(start + x2) // 2}" y="{y1 + node_h // 2 - 5}" '
-            f'class="edge-label">{edge_label[edge["kind"]]}</text>'
-        )
+            else:
+                parts.append(
+                    f'<text x="{x + w // 2}" y="{y0 + 19}" text-anchor="middle" '
+                    f'class="node-label">{_esc(_fit_text(ref, w))}</text>'
+                    f'<text x="{x + w // 2}" y="{y0 + 34}" text-anchor="middle" '
+                    'class="ghost-label">幽灵端点</text></g>'
+                )
+
+    parts.extend(tags)
     parts.append("</svg>")
     return "\n".join(parts)
 
@@ -673,8 +909,11 @@ def render_html(data: dict, generated_at: str) -> str:
         "</tbody></table></div></section>",
         '<section class="section"><div class="section-head">'
         f'<h2>分层依赖图</h2><span class="count">{len(edges)}</span></div>',
+        '<p class="graph-note">自上而下分层：箭头从 from 指向 to；'
+        '跨层边与环上回边走右侧通道，悬停可看来源与核验时间。</p>',
         '<ul class="legend"><li><i class="dep"></i>依赖</li>'
-        '<li><i class="impl"></i>实现</li><li><i class="ghost"></i>幽灵端点</li></ul>',
+        '<li><i class="impl"></i>实现</li><li><i class="ghost"></i>幽灵端点</li>'
+        '<li><i class="back"></i>回边（环）</li></ul>',
         '<div class="graph-wrap">' + _render_svg(edges, known_refs) + "</div></section>",
         '<footer class="foot">只读快照：数据以 watch-list.json 为准，由 coherd watch-list 生成。</footer>',
         "</main></body></html>",
