@@ -306,7 +306,19 @@ class RenderTest(unittest.TestCase):
     """AC4 / AC5 / AC6: 安全、链接协议、关系三呈现、图按 ref。"""
 
     def setUp(self):
-        self.html = W.render_html(sample_data(), "2026-12-21T00:00:00Z")
+        self.data = sample_data()
+        self.html = W.render_html(self.data, "2026-12-21T00:00:00Z")
+
+    def _deps(self):
+        return set(
+            re.findall(
+                r'<span class="verb">([^<]+)</span> <span class="ref">([^<]+)</span>',
+                self.html,
+            )
+        )
+
+    def _style(self) -> str:
+        return re.search(r"<style>(.*?)</style>", self.html, re.S).group(1)
 
     def test_no_script_and_no_external_resource(self):
         self.assertNotIn("<script", self.html)
@@ -346,8 +358,13 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(1, self.html.count("href="))
 
     def test_inline_relation_semantics(self):
-        for text in ("阻塞于 issue:301", "阻塞 issue:302", "实现 issue:301", "被实现 pr:329"):
-            self.assertIn(text, self.html)
+        for pair in (
+            ("阻塞于", "issue:301"),
+            ("阻塞", "issue:302"),
+            ("实现", "issue:301"),
+            ("被实现", "pr:329"),
+        ):
+            self.assertIn(pair, self._deps())
 
     def test_relation_table_contains_facts(self):
         for text in ("关系表", "depends_on", "implements", "issue body: blocked by #301", "issue:999"):
@@ -365,12 +382,12 @@ class RenderTest(unittest.TestCase):
         self.assertTrue(lines)
         for x1, y1, x2, y2 in lines:
             self.assertFalse(x1 == x2 and y1 == y2, "同 item 内 ref 边被压成自环")
-        rows = re.findall(r"<tr><td>", self.html)
+        rows = re.findall(r'<tr><td class="ref">', self.html)
         self.assertEqual(4, len(rows))  # 5 条输入边去重后 4 行
         self.assertEqual(3, len(lines))  # 环上的 implements 边只在图中断开
 
     def test_cycle_and_ghost_do_not_hide_facts(self):
-        self.assertIn("阻塞 issue:302", self.html)
+        self.assertIn(("阻塞", "issue:302"), self._deps())
         self.assertIn("issue:999", self.html)
         self.assertIn("幽灵端点", self.html)
 
@@ -383,6 +400,82 @@ class RenderTest(unittest.TestCase):
         rendered = W.render_html(data, "2026-12-21T00:00:00Z")
         self.assertNotIn("<a ", rendered)
         self.assertIn("http://[bad", rendered)
+
+    def test_ac1_tally_counts_match_data(self):
+        for section in W.SECTIONS:
+            count = len([i for i in self.data["items"] if i["section"] == section])
+            self.assertIn(f'<span class="num">{count}</span>', self.html)
+        self.assertIn("关系边 4", self.html)  # 5 条输入边去重后 4
+        self.assertIn("2026-12-21T00:00:00Z", self.html)
+        self.assertIn("2026-12-20T00:00:00Z", self.html)
+
+    def test_ac2_all_meta_fields_labelled(self):
+        for label, value in (
+            ("页面生成时间", "2026-12-21T00:00:00Z"),
+            ("仓库标识", "owner__repo"),
+            ("来源", "git@github.com:Owner/Repo.git"),
+            ("更新时间", "2026-12-20T00:00:00Z"),
+            ("基线提交", "abc1234"),
+            ("当前集群", "wfa"),
+            ("备注", "备注 &lt;b&gt;粗体&lt;/b&gt;"),
+            ("提醒冷却", "cooldown"),
+        ):
+            self.assertIn(f"<dt>{label}</dt>", self.html)
+            if value != "cooldown":
+                self.assertIn(f"<dd>{value}</dd>", self.html)
+
+    def test_ac3_entry_fields_badges_and_empty_state(self):
+        for text in (
+            '<p class="refs">issue:301 / pr:329</p>',
+            '<span class="badge badge-type">issue/PR</span>',
+            '<span class="badge badge-state">OPEN</span>',
+            "<dt>最后事实</dt>",
+            "<dt>下一步/触发</dt>",
+            "<dt>来源</dt>",
+            "<dt>最后核验时间</dt>",
+            '<ul class="deps">',
+            '<span class="badge badge-stale">陈旧（超过 7 天未核验）</span>',
+        ):
+            self.assertIn(text, self.html)
+        empty = W.render_html({**self.data, "items": [], "relations": []}, "2026-12-21T00:00:00Z")
+        self.assertEqual(3, empty.count("本区暂无条目"))
+
+    def test_ac4_relation_table_columns_and_kind_badges(self):
+        for col in ("from", "kind", "to", "source", "last_verified_at"):
+            self.assertIn(f"<th>{col}</th>", self.html)
+        self.assertIn('<span class="kind kind-depends_on">depends_on</span>', self.html)
+        self.assertIn('<span class="kind kind-implements">implements</span>', self.html)
+        self.assertIn('<div class="table-wrap">', self.html)
+
+    def test_ac5_graph_legend_and_ghost_node(self):
+        for text in ('<i class="dep"></i>依赖', '<i class="impl"></i>实现', '<i class="ghost"></i>幽灵端点'):
+            self.assertIn(text, self.html)
+        self.assertIn('class="node ghost"', self.html)
+        self.assertIn('class="edge depends_on"', self.html)
+        self.assertIn('id="arrow-implements"', self.html)
+
+    def test_ac6_tokens_not_scattered(self):
+        style = self._style()
+        self.assertIn(":root{", style)
+        root_end = style.index("}")
+        root, rest = style[:root_end], style[root_end + 1 :]
+        self.assertIn("--paper:", root)
+        self.assertIn("--accent:", root)
+        self.assertEqual([], re.findall(r"#[0-9a-fA-F]{3,8}", rest))
+
+    def test_ac7_states_and_no_slop_tells(self):
+        style = self._style()
+        for rule in ("a:hover", "a:focus-visible", "a:disabled"):
+            self.assertIn(rule, style)
+        for tell in ("box-shadow", "gradient", "backdrop-filter"):
+            self.assertNotIn(tell, style)
+        self.assertEqual([], re.findall(r"<(?:script|link|img|iframe)\b", self.html))
+
+    def test_ac8_responsive_and_scroll_containers(self):
+        style = self._style()
+        self.assertIn("@media (max-width:760px)", style)
+        self.assertIn(".table-wrap{overflow-x:auto}", style)
+        self.assertIn(".graph-wrap{overflow-x:auto", style)
 
 
 class AtomicWriteTest(HomeMixin, unittest.TestCase):

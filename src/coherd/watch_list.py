@@ -27,6 +27,110 @@ SECTION_LABELS = {
 KINDS = ("depends_on", "implements")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
+# 视觉令牌与组件样式唯一取值源（已审计基线 watch-redesign.css；规则内不得散落色值）。
+_STYLE = """:root{
+  --paper:#F1F3EE; --surface:#FAFBF7; --band:#E8ECE4;
+  --ink:#17221C; --ink-2:#3F4E45; --rule:#D5DBD3; --rule-strong:#AFBBB0;
+  --accent:#B23A22; --accent-ink:#6F1F0E; --accent-soft:#F3DDD6;
+  --ok:#1F6046; --ok-ink:#174A36; --ok-soft:#D8E8DD;
+  --warn-ink:#5C3D00; --warn-soft:#F2E4C4;
+  --link:#0F4F3A; --ghost:#6B7A70;
+  --on-ink:#F1F3EE; --on-ink-2:#CFD8CB; --on-ink-accent:#F0A08B;
+  --font-sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+  --font-mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+  --step--1:0.8rem; --step-0:1rem; --step-1:1.25rem; --step-2:1.5625rem;
+  --step-3:1.9531rem; --step-4:2.4414rem; --step-5:3.0518rem; --step-6:3.8147rem;
+  --sp-1:8px; --sp-2:16px; --sp-3:24px; --sp-4:32px; --sp-5:48px; --sp-6:64px;
+  --radius:2px; --radius-pill:999px; --shell:1180px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--paper)}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-sans);font-size:var(--step-0);line-height:1.6}
+a{color:var(--link);text-decoration-thickness:1px;text-underline-offset:2px}
+a:hover{color:var(--accent-ink)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius)}
+a:disabled{color:var(--ink-2);text-decoration:none;pointer-events:none}
+.wrap{max-width:var(--shell);margin:0 auto;padding:0 var(--sp-3)}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.masthead{background:var(--ink);color:var(--on-ink);border-bottom:var(--sp-1) solid var(--accent)}
+.masthead .wrap{padding-top:var(--sp-4);padding-bottom:var(--sp-4);display:grid;gap:var(--sp-3)}
+.mast-kicker{margin:0;font-family:var(--font-mono);font-size:var(--step--1);color:var(--on-ink-2)}
+.masthead h1{margin:0;font-size:var(--step-4);line-height:1.15;letter-spacing:-0.02em;font-weight:700}
+.mast-sub{margin:0;color:var(--on-ink-2);font-size:var(--step-0);max-width:60ch}
+.tally{display:flex;flex-wrap:wrap;gap:var(--sp-5);margin:0;padding:0;list-style:none;align-items:flex-end}
+.tally li{display:grid;gap:2px}
+.tally .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:var(--step-6);line-height:.95;letter-spacing:-0.03em;font-weight:700;color:var(--on-ink)}
+.tally li.is-active .num{color:var(--on-ink-accent)}
+.tally .lbl{font-size:var(--step--1);color:var(--on-ink-2)}
+.stamp{margin:0;display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4);font-family:var(--font-mono);font-size:var(--step--1);color:var(--on-ink-2)}
+.meta-band{padding:var(--sp-4) 0 var(--sp-1);border-bottom:1px solid var(--rule)}
+.meta{margin:0}
+.meta-row{display:grid;grid-template-columns:minmax(104px,160px) 1fr;gap:var(--sp-2);padding:var(--sp-1) 0;border-bottom:1px solid var(--rule)}
+.meta-row:last-child{border-bottom:0}
+dt{margin:0;padding-top:2px;font-size:var(--step--1);font-weight:600;color:var(--ink-2)}
+dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.section{padding-top:var(--sp-5)}
+.section-head{display:flex;align-items:baseline;gap:var(--sp-2);border-bottom:2px solid var(--rule-strong);padding-bottom:var(--sp-1);margin:0 0 var(--sp-2)}
+.section-head h2{margin:0;font-size:var(--step-2);line-height:1.2;letter-spacing:-0.01em}
+.section-head .count{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:var(--step-1);color:var(--ink-2)}
+.section-head .mark{width:10px;height:10px;flex:none;border-radius:var(--radius);background:var(--accent)}
+.section-head .mark.waiting{background:var(--warn-ink)}
+.section-head .mark.done{background:var(--ok)}
+.entry{padding:var(--sp-3) 0 var(--sp-4);border-bottom:1px solid var(--rule)}
+.entry:last-of-type{border-bottom:0}
+.entry-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-2);margin-bottom:var(--sp-2)}
+.refs{margin:0;font-family:var(--font-mono);font-size:var(--step-0);font-weight:700;letter-spacing:-0.01em;overflow-wrap:anywhere}
+.badge{display:inline-flex;align-items:center;border-radius:var(--radius-pill);padding:1px var(--sp-1);font-size:var(--step--1);font-weight:600;line-height:1.6;white-space:nowrap}
+.badge-type{background:var(--band);color:var(--ink-2)}
+.badge-state{background:var(--band);color:var(--ink)}
+.badge-state.done{background:var(--ok-soft);color:var(--ok-ink)}
+.badge-state.waiting{background:var(--warn-soft);color:var(--warn-ink)}
+.badge-stale{background:var(--accent-soft);color:var(--accent-ink)}
+.facts{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-2) var(--sp-4)}
+.fact{display:grid;grid-template-columns:88px 1fr;gap:var(--sp-1);align-items:baseline}
+.fact-wide{grid-column:1/-1}
+.deps{list-style:none;margin:var(--sp-2) 0 0;padding:0;display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2)}
+.deps li{display:inline-flex;gap:6px;align-items:baseline;padding:2px var(--sp-1);border-radius:var(--radius);background:var(--band);font-size:var(--step--1)}
+.deps .verb{color:var(--ink-2);font-weight:600}
+.deps .ref{font-family:var(--font-mono)}
+.empty{margin:0;padding:var(--sp-3) 0;color:var(--ink-2);border-bottom:1px solid var(--rule)}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:var(--step-0)}
+thead th{text-align:left;font-size:var(--step--1);font-weight:600;color:var(--ink-2);background:var(--band);padding:var(--sp-1);border-bottom:2px solid var(--rule-strong);white-space:nowrap}
+tbody td{padding:var(--sp-1);border-bottom:1px solid var(--rule);vertical-align:top;overflow-wrap:anywhere}
+tbody tr:hover{background:var(--band)}
+td.ref{font-family:var(--font-mono);white-space:nowrap}
+.kind{display:inline-block;padding:1px var(--sp-1);border-radius:var(--radius-pill);font-size:var(--step--1);font-weight:600}
+.kind-depends_on{background:var(--accent-soft);color:var(--accent-ink)}
+.kind-implements{background:var(--ok-soft);color:var(--ok-ink)}
+.legend{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3);margin:0 0 var(--sp-2);padding:0;list-style:none;font-size:var(--step--1);color:var(--ink-2)}
+.legend i{display:inline-block;width:24px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
+.legend .dep{border-color:var(--accent)}
+.legend .impl{border-color:var(--ok)}
+.legend .ghost{border-color:var(--ghost);border-top-style:dashed}
+.graph-wrap{overflow-x:auto;background:var(--surface);border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:var(--sp-3)}
+.graph-wrap svg{display:block;font-family:var(--font-mono)}
+.node{fill:var(--surface);stroke:var(--ink);stroke-width:1.25}
+.node.ghost{fill:var(--paper);stroke:var(--ghost);stroke-dasharray:5 4}
+.node-label{font-family:var(--font-mono);font-size:12px;fill:var(--ink)}
+.ghost-label{font-size:11px;fill:var(--ink-2)}
+.edge{fill:none;stroke-width:1.5}
+.edge.depends_on{stroke:var(--accent)}
+.edge.implements{stroke:var(--ok)}
+.edge-label{font-size:11px;fill:var(--ink-2)}
+.arrow-depends_on{fill:var(--accent)}
+.arrow-implements{fill:var(--ok)}
+.foot{margin-top:var(--sp-5);padding:var(--sp-4) 0 var(--sp-5);border-top:1px solid var(--rule);color:var(--ink-2);font-size:var(--step--1)}
+@media (max-width:760px){
+  .wrap{padding:0 var(--sp-2)}
+  .facts{grid-template-columns:1fr}
+  .meta-row{grid-template-columns:1fr;gap:2px}
+  .tally{gap:var(--sp-4)}
+  .tally .num{font-size:var(--step-5)}
+  .masthead h1{font-size:var(--step-3)}
+}
+"""
+
 
 class WatchListError(Exception):
     """面向用户的清晰错误（CLI 直接打印文案，不抛裸栈）。"""
@@ -263,9 +367,18 @@ def _esc(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _field(label: str, value: object, css: str = "") -> str:
-    cls = f' class="{css}"' if css else ""
-    return f'<div{cls}><span class="k">{_esc(label)}</span><span class="v">{_esc(value)}</span></div>'
+def _kv(label: str, value: object, css: str) -> str:
+    """台账行：标签 + 值（外部文本统一转义）。"""
+    return f'<div class="{css}"><dt>{_esc(label)}</dt><dd>{_esc(value)}</dd></div>'
+
+
+def _badge(text: str, css: str) -> str:
+    return f'<span class="badge {css}">{_esc(text)}</span>'
+
+
+def _section_items(data: dict) -> dict[str, list[dict]]:
+    """分区聚合唯一口径：报头计数与分区头计数共用（第二使用点）。"""
+    return {s: [i for i in data["items"] if i.get("section") == s] for s in SECTIONS}
 
 
 def _safe_url(value: object) -> str | None:
@@ -309,23 +422,23 @@ def _stale_mark(value: object, generated_at: str) -> str:
     except TypeError:
         return ""
     if age > timedelta(days=14):
-        return " · 超期未核验（超过 14 天）"
+        return "超期未核验（超过 14 天）"
     if age > timedelta(days=7):
-        return " · 陈旧（超过 7 天未核验）"
+        return "陈旧（超过 7 天未核验）"
     return ""
 
 
-def _inline_lines(refs: list[str], edges: list[dict]) -> list[str]:
-    lines: list[str] = []
+def _inline_lines(refs: list[str], edges: list[dict]) -> list[tuple[str, str]]:
+    """内联关系事实：返回 (动作词, 对端 ref)，全字段仍由渲染处转义。"""
+    lines: list[tuple[str, str]] = []
     for ref in refs:
         for edge in edges:
-            other = _esc(edge["to"])
             if edge["from"] == ref:
                 verb = "阻塞于" if edge["kind"] == "depends_on" else "实现"
-                lines.append(f"{verb} {other}")
+                lines.append((verb, edge["to"]))
             if edge["to"] == ref:
                 verb = "阻塞" if edge["kind"] == "depends_on" else "被实现"
-                lines.append(f"{verb} {_esc(edge['from'])}")
+                lines.append((verb, edge["from"]))
     return lines
 
 
@@ -372,8 +485,9 @@ def _layers(
 
 
 def _render_svg(edges: list[dict], known_refs: set[str]) -> str:
+    """静态分层图：节点按 ref，幽灵虚线，回边只断图不断事实。"""
     if not edges:
-        return '<p class="empty">（无关系边）</p>'
+        return '<p class="empty">暂无关系边</p>'
     nodes = sorted({e["from"] for e in edges} | {e["to"] for e in edges})
     back = _back_edges(nodes, edges)
     edges = [e for e in edges if (e["from"], e["to"], e["kind"]) not in back]
@@ -381,41 +495,60 @@ def _render_svg(edges: list[dict], known_refs: set[str]) -> str:
     groups: dict[int, list[str]] = {}
     for node in nodes:
         groups.setdefault(layer[node], []).append(node)
-    max_layer = max(groups)
-    width = max(760, 240 + max(len(v) for v in groups.values()) * 220)
-    height = 100 + (max_layer + 1) * 110
+    node_w = {n: min(280, max(140, len(n) * 8 + 24)) for n in nodes}
+    node_h, gap_x, gap_y, margin = 40, 72, 24, 24
+    row_w = {
+        lev: sum(node_w[n] for n in refs) + gap_x * (len(refs) - 1)
+        for lev, refs in groups.items()
+    }
+    width = margin * 2 + max(row_w.values())
+    height = margin * 2 + (max(groups) + 1) * node_h + max(groups) * gap_y
     positions: dict[str, tuple[int, int]] = {}
     parts = [
         f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
         'role="img" aria-label="依赖关系图">',
-        '<defs><marker id="dep-arrow" viewBox="0 0 10 10" refX="9" refY="5" '
-        'markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
-        '<path d="M 0 0 L 10 5 L 0 10 z" class="arrow"/></marker></defs>',
+        '<defs>',
     ]
+    for kind, css in (("depends_on", "depends_on"), ("implements", "implements")):
+        parts.append(
+            f'<marker id="arrow-{kind}" viewBox="0 0 10 10" refX="9" refY="5" '
+            f'markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            f'<path d="M 0 0 L 10 5 L 0 10 z" class="arrow-{css}"/></marker>'
+        )
+    parts.append("</defs>")
     for lev in sorted(groups):
-        for idx, ref in enumerate(groups[lev]):
-            x, y = 30 + idx * 220, 30 + lev * 110
+        x = margin
+        y = margin + lev * (node_h + gap_y)
+        for ref in groups[lev]:
+            w = node_w[ref]
             positions[ref] = (x, y)
-            ghost = ref not in known_refs
-            dash = ' stroke-dasharray="5 4"' if ghost else ""
-            klass = "node ghost" if ghost else "node"
+            klass = "node ghost" if ref not in known_refs else "node"
             parts.append(
-                f'<rect x="{x}" y="{y}" width="180" height="52" rx="6" '
-                f'class="{klass}"{dash}/>'
+                f'<rect x="{x}" y="{y}" width="{w}" height="{node_h}" class="{klass}"/>'
             )
-            parts.append(f'<text x="{x + 8}" y="{y + 22}" class="node-label">{_esc(ref)}</text>')
-            if ghost:
-                parts.append(f'<text x="{x + 8}" y="{y + 42}" class="ghost-label">幽灵端点</text>')
+            parts.append(
+                f'<text x="{x + w // 2}" y="{y + 16}" text-anchor="middle" '
+                f'class="node-label">{_esc(ref)}</text>'
+            )
+            if ref not in known_refs:
+                parts.append(
+                    f'<text x="{x + w // 2}" y="{y + 31}" text-anchor="middle" '
+                    'class="ghost-label">幽灵端点</text>'
+                )
+            x += w + gap_x
+    edge_label = {"depends_on": "依赖", "implements": "实现"}
     for edge in edges:
         x1, y1 = positions[edge["from"]]
         x2, y2 = positions[edge["to"]]
+        start = x1 + node_w[edge["from"]]
         parts.append(
-            f'<line x1="{x1 + 180}" y1="{y1 + 26}" x2="{x2}" y2="{y2 + 26}" '
-            f'class="edge" marker-end="url(#dep-arrow)"/>'
+            f'<line x1="{start}" y1="{y1 + node_h // 2}" x2="{x2}" '
+            f'y2="{y2 + node_h // 2}" class="edge {edge["kind"]}" '
+            f'marker-end="url(#arrow-{edge["kind"]})"/>'
         )
         parts.append(
-            f'<text x="{(x1 + 180 + x2) // 2}" y="{y1 + 20}" class="edge-label">'
-            f'{_esc(edge["kind"])}</text>'
+            f'<text x="{(start + x2) // 2}" y="{y1 + node_h // 2 - 5}" '
+            f'class="edge-label">{edge_label[edge["kind"]]}</text>'
         )
     parts.append("</svg>")
     return "\n".join(parts)
@@ -426,95 +559,126 @@ def render_html(data: dict, generated_at: str) -> str:
     meta = data["meta"]
     edges = _dedupe_edges(data["relations"])
     known_refs = {ref for item in data["items"] for ref in item["refs"]}
+    grouped = _section_items(data)
+    slug = meta.get("slug", "")
+    updated = meta.get("updated_at", "")
     out: list[str] = [
         "<!doctype html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         "<title>watch-list 只读查看页</title>",
         "<style>",
-        "body{font-family:system-ui,-apple-system,sans-serif;margin:0 auto;padding:24px;"
-        "max-width:1100px;color:#1b1b1b;line-height:1.5}",
-        "h1{font-size:1.6rem;margin:0 0 12px}h2{font-size:1.15rem;margin:24px 0 8px}",
-        ".meta{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;"
-        "background:#f6f6f6;padding:12px;border-radius:6px}",
-        ".meta .k,.field .k{color:#555;font-weight:600}.field{display:flex;gap:8px}"
-        ".field .v{white-space:pre-wrap;overflow-wrap:anywhere}",
-        "article{border:1px solid #ddd;border-radius:6px;padding:12px;margin:8px 0}",
-        ".inline{border-left:3px solid #666;padding-left:8px;margin:6px 0}",
-        "table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;"
-        "padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}",
-        "svg{max-width:100%;height:auto}.node{fill:#fff;stroke:#333}.ghost{stroke-dasharray:5 4;"
-        "stroke:#888}.node-label,.edge-label,.ghost-label{font-size:11px;fill:#222}",
-        ".edge{stroke:#444;stroke-width:1.5}.arrow{fill:#444}.empty{color:#777}",
-        "a{color:#0645ad}a:focus-visible{outline:2px solid #0645ad;outline-offset:2px}",
+        _STYLE,
         "</style></head><body>",
-        "<h1>watch-list 只读查看页</h1>",
-        '<div class="meta">',
-        _field("页面生成时间", generated_at),
+        '<header class="masthead"><div class="wrap">',
+        f'<p class="mast-kicker mono">{_esc(slug)}</p>',
+        "<h1>watch-list</h1>",
+        '<p class="mast-sub">仓库观察台账：活跃待办、等待项与近期已完成的只读快照。</p>',
+        '<ul class="tally">',
     ]
-    for label, key in (
-        ("仓库标识", "slug"),
-        ("来源", "source"),
-        ("更新时间", "updated_at"),
-        ("基线提交", "baseline_commit"),
-        ("当前集群", "ws"),
-        ("备注", "notes"),
-        ("提醒冷却", "cooldown"),
-    ):
-        out.append(_field(label, meta.get(key, "")))
-    out.append("</div>")
+    for section in SECTIONS:
+        active = ' class="is-active"' if section == "active" else ""
+        out.append(
+            f'<li{active}><span class="num">{len(grouped[section])}</span>'
+            f'<span class="lbl">{_esc(SECTION_LABELS[section])}</span></li>'
+        )
+    out.extend([
+        "</ul>",
+        '<p class="stamp">'
+        f'<span>页面生成时间 {_esc(generated_at)}</span>'
+        f'<span>数据更新时间 {_esc(updated)}</span>'
+        f'<span>关系边 {len(edges)}</span></p>',
+        "</div></header>",
+        '<main class="wrap">',
+        '<section class="meta-band" aria-label="元数据"><dl class="meta">',
+        _kv("页面生成时间", generated_at, "meta-row"),
+        _kv("仓库标识", slug, "meta-row"),
+        _kv("来源", meta.get("source", ""), "meta-row"),
+        _kv("更新时间", updated, "meta-row"),
+        _kv("基线提交", meta.get("baseline_commit", ""), "meta-row"),
+        _kv("当前集群", meta.get("ws", ""), "meta-row"),
+        _kv("备注", meta.get("notes", ""), "meta-row"),
+        _kv("提醒冷却", meta.get("cooldown", ""), "meta-row"),
+        "</dl></section>",
+    ])
 
     for section in SECTIONS:
-        out.append(f"<h2>{_esc(SECTION_LABELS[section])}</h2>")
-        items = [i for i in data["items"] if i.get("section") == section]
-        if not items:
-            out.append('<p class="empty">（空）</p>')
-        for item in items:
+        mark = "mark" + (f" {section}" if section in ("waiting", "done") else "")
+        out.append(
+            f'<section class="section"><div class="section-head">'
+            f'<span class="{mark}"></span><h2>{_esc(SECTION_LABELS[section])}</h2>'
+            f'<span class="count">{len(grouped[section])}</span></div>'
+        )
+        if not grouped[section]:
+            out.append('<p class="empty">本区暂无条目</p></section>')
+            continue
+        for item in grouped[section]:
             refs = item["refs"]
-            out.append("<article>")
-            out.append(_field("类型", item.get("type", "")))
-            out.append(_field("引用标识", " / ".join(refs)))
-            out.append(_field("状态", item.get("state", "")))
+            stale = _stale_mark(item.get("last_verified_at", ""), generated_at)
+            state_css = "badge-state" + (f" {section}" if section in ("waiting", "done") else "")
+            out.extend([
+                '<article class="entry"><header class="entry-head">',
+                f'<p class="refs">{_esc(" / ".join(refs))}</p>',
+                _badge(item.get("type", ""), "badge-type"),
+                _badge(item.get("state", ""), state_css),
+            ])
+            if stale:
+                out.append(_badge(stale, "badge-stale"))
+            out.append("</header><dl class=\"facts\">")
+            out.append(_kv("最后事实", item.get("last_fact", ""), "fact fact-wide"))
+            out.append(_kv("下一步/触发", item.get("next", ""), "fact"))
+            out.append(_kv("来源", item.get("source", ""), "fact"))
+            out.append(_kv("最后核验时间", item.get("last_verified_at", ""), "fact"))
             url = item.get("url")
             safe = _safe_url(url)
             if safe:
                 out.append(
-                    f'<div class="field"><span class="k">链接</span>'
-                    f'<span class="v"><a href="{_esc(safe)}" '
-                    f'rel="noopener noreferrer">{_esc(safe)}</a></span></div>'
+                    '<div class="fact"><dt>链接</dt><dd>'
+                    f'<a href="{_esc(safe)}" rel="noopener noreferrer">{_esc(safe)}</a>'
+                    "</dd></div>"
                 )
             elif url:
-                out.append(_field("链接（非 http/https，不成链接）", url))
-            out.append(_field("最后事实", item.get("last_fact", "")))
-            out.append(_field("下一步/触发", item.get("next", "")))
-            out.append(_field("来源", item.get("source", "")))
-            out.append(
-                _field(
-                    "最后核验时间",
-                    f'{item.get("last_verified_at", "")}'
-                    f'{_stale_mark(item.get("last_verified_at", ""), generated_at)}',
-                )
-            )
-            for line in _inline_lines(refs, edges):
-                out.append(f'<div class="inline">{line}</div>')
+                out.append(_kv("链接（非 http/https，不成链接）", url, "fact"))
+            out.append("</dl>")
+            deps = _inline_lines(refs, edges)
+            if deps:
+                out.append('<ul class="deps">')
+                for verb, ref in deps:
+                    out.append(
+                        f'<li><span class="verb">{_esc(verb)}</span> '
+                        f'<span class="ref">{_esc(ref)}</span></li>'
+                    )
+                out.append("</ul>")
             out.append("</article>")
+        out.append("</section>")
 
-    out.append("<h2>关系表</h2>")
-    out.append("<table><thead><tr><th>from</th><th>kind</th><th>to</th>"
-               "<th>source</th><th>last_verified_at</th></tr></thead><tbody>")
+    out.extend([
+        '<section class="section"><div class="section-head">'
+        f'<h2>关系表</h2><span class="count">{len(edges)}</span></div>',
+        '<div class="table-wrap"><table><thead><tr><th>from</th><th>kind</th><th>to</th>'
+        "<th>source</th><th>last_verified_at</th></tr></thead><tbody>",
+    ])
+    if not edges:
+        out.append('<tr><td colspan="5">暂无关系边</td></tr>')
     for edge in edges:
         out.append(
-            "<tr><td>"
-            + "</td><td>".join(
-                _esc(edge[key])
-                for key in ("from", "kind", "to", "source", "last_verified_at")
-            )
-            + "</td></tr>"
+            f'<tr><td class="ref">{_esc(edge["from"])}</td>'
+            f'<td><span class="kind kind-{_esc(edge["kind"])}">'
+            f'{_esc(edge["kind"])}</span></td>'
+            f'<td class="ref">{_esc(edge["to"])}</td>'
+            f'<td>{_esc(edge["source"])}</td>'
+            f'<td>{_esc(edge["last_verified_at"])}</td></tr>'
         )
-    out.append("</tbody></table>")
-    out.append("<h2>分层依赖图（按 ref；幽灵虚线，环断边）</h2>")
-    out.append(_render_svg(edges, known_refs))
-    out.append("</body></html>")
+    out.extend([
+        "</tbody></table></div></section>",
+        '<section class="section"><div class="section-head">'
+        f'<h2>分层依赖图</h2><span class="count">{len(edges)}</span></div>',
+        '<ul class="legend"><li><i class="dep"></i>依赖</li>'
+        '<li><i class="impl"></i>实现</li><li><i class="ghost"></i>幽灵端点</li></ul>',
+        '<div class="graph-wrap">' + _render_svg(edges, known_refs) + "</div></section>",
+        '<footer class="foot">只读快照：数据以 watch-list.json 为准，由 coherd watch-list 生成。</footer>',
+        "</main></body></html>",
+    ])
     return "\n".join(out)
 
 
