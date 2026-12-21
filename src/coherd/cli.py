@@ -20,6 +20,7 @@ from . import context as _context
 from . import diff as _diff
 from . import push as _push
 from . import tracker as T
+from . import watch_list as W
 from .id_gen import next_id
 
 app = typer.Typer(
@@ -35,6 +36,11 @@ task_app = typer.Typer(
     help="任务管理（tracker CRUD，不做角色决策）", no_args_is_help=True
 )
 app.add_typer(task_app, name="task")
+
+watch_list_app = typer.Typer(
+    help="watch-list 只读查看（数据契约见 roles/watcher.md）", no_args_is_help=True
+)
+app.add_typer(watch_list_app, name="watch-list")
 
 
 def _fatal(msg: str) -> None:
@@ -501,6 +507,51 @@ def diff_cmd(
         _fatal(str(e))
     else:
         typer.echo(_diff.render_report(task_id, result), nl=False)
+
+
+def _now_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@watch_list_app.command(name="open")
+def watch_list_open(
+    slug: str = typer.Option(None, "--slug", help="仓库标识（缺省由当前目录派生）"),
+) -> None:
+    """生成单文件只读页面并尝试打开；headless 仍以退出码 0 打印页面路径。"""
+    try:
+        target = W.generate_page(slug or W.derive_slug(Path.cwd()), _now_stamp())
+    except W.WatchListError as e:
+        _fatal(str(e))
+        return
+    try:
+        W.try_open(target)
+    except OSError:
+        pass  # 无浏览器 / 无图形环境：页面已生成，仍以退出码 0 打印路径
+    typer.echo(str(target))
+
+
+@watch_list_app.command(name="check")
+def watch_list_check(
+    slug: str = typer.Option(None, "--slug", help="仓库标识（缺省由当前目录派生）"),
+    file: str = typer.Option(
+        None, "--file", help="只读校验候选数据文件（与 --slug 互斥，不写任何文件）"
+    ),
+) -> None:
+    """只做加载校验，与 open 共用同一校验；--file 用于迁移前机检候选。"""
+    if slug is not None and file is not None:
+        _fatal("--slug 与 --file 互斥：只能给一个（本次未读取/写入任何文件）")
+        return
+    try:
+        path = (
+            Path(file)
+            if file is not None
+            else W.data_path(slug or W.derive_slug(Path.cwd()))
+        )
+        W.load_watch_list(path)
+    except W.WatchListError as e:
+        _fatal(str(e))
+        return
+    typer.echo(f"ok: {path}")
 
 
 if __name__ == "__main__":

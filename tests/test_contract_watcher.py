@@ -153,8 +153,9 @@ class WatcherWatchListTest(unittest.TestCase):
         self.doc = _read("watcher.md")
 
     def test_persist_path_outside_repo_and_session(self):
-        self.assertIn("~/.config/coherd/watch/<repo-slug>/watch-list.md", self.doc)
+        self.assertIn("~/.config/coherd/watch/<repo-slug>/watch-list.json", self.doc)
         self.assertIn("不落 session 目录", self.doc)
+        self.assertIn("不再被任何读取路径读取", self.doc)
 
     def test_repo_slug_remote_rule(self):
         self.assertIn("owner__repo", self.doc)
@@ -185,7 +186,7 @@ class WatcherWatchListTest(unittest.TestCase):
         self.assertIn("降级为陈旧", self.doc)
 
     def test_entry_fields_include_source(self):
-        for word in ("标识或链接", "最后事实", "下一步或触发条件", "事实来源"):
+        for word in ("refs[]", "最后事实", "下一步或触发条件", "事实来源"):
             self.assertIn(word, self.doc)
 
     def test_single_writer_idempotent_atomic(self):
@@ -220,6 +221,93 @@ class WatcherWatchListTest(unittest.TestCase):
     def test_contract_s5_whitelist_row(self):
         sec5 = _section(_read("CONTRACT.md"), "## 5. ")
         self.assertIn("| watcher |", sec5)
+
+
+class WatcherJsonDataContractTest(unittest.TestCase):
+    """watch-list JSON 契约：一条约束一个断言，锚点用短语（不得整句复制）。"""
+
+    def setUp(self):
+        self.doc = _read("watcher.md")
+
+    def test_schema_version_and_json_shape(self):
+        self.assertIn("schema_version: 1", self.doc)
+        for key in ("`meta`", "`items[]`", "`relations[]`"):
+            self.assertIn(key, self.doc)
+
+    def test_meta_keys_named(self):
+        for key in ("`slug`", "`source`", "`updated_at`", "`baseline_commit`", "`ws`", "`notes`", "`cooldown`"):
+            self.assertIn(key, self.doc)
+
+    def test_ref_local_syntax(self):
+        for ref in ("issue:<n>", "pr:<n>", "commit:<sha>", "ci:<id>"):
+            self.assertIn(ref, self.doc)
+
+    def test_ref_external_and_local_syntax(self):
+        self.assertIn("<owner>/<repo>@<本仓形态>", self.doc)
+        self.assertIn("local:<稳定键>", self.doc)
+
+    def test_refs_main_and_type_free_text(self):
+        self.assertIn("首项为主 ref", self.doc)
+        self.assertIn("不参与身份或合并", self.doc)
+
+    def test_unique_merge_key_is_ref_hit(self):
+        self.assertIn("唯一合并键 = ref 命中", self.doc)
+        self.assertIn("不依赖 `type`", self.doc)
+
+    def test_multi_hit_merges_union(self):
+        self.assertIn("命中 ≥2 个既有 item", self.doc)
+        self.assertIn("取并集去重", self.doc)
+
+    def test_main_ref_never_reordered(self):
+        self.assertIn("之后不因合并重排", self.doc)
+
+    def test_removed_item_deletes_touching_edges(self):
+        self.assertIn("淘汰 / 移除时删除所有", self.doc)
+
+    def test_kind_enum_and_direction(self):
+        self.assertIn("depends_on", self.doc)
+        self.assertIn("implements", self.doc)
+        self.assertIn("`from` 阻塞于 `to`", self.doc)
+        self.assertIn("`pr → issue`", self.doc)
+        self.assertIn("不引入 `related`", self.doc)
+
+    def test_edge_evidence_forms(self):
+        self.assertIn("`depends on #N`", self.doc)
+        self.assertIn("`blocked by #N`", self.doc)
+        self.assertIn("平台 blocked-by 关系", self.doc)
+        self.assertIn("不确定即省略", self.doc)
+
+    def test_edge_lifecycle_and_ghost_aging(self):
+        self.assertIn("逐 tick 核验 Active / Waiting", self.doc)
+        self.assertIn("来源失效即删", self.doc)
+        self.assertIn("按同一陈旧 / 移除窗口老化删除", self.doc)
+
+    def test_url_is_only_link_source(self):
+        self.assertIn("唯一可点击链接来源", self.doc)
+        self.assertIn("`http:` / `https:`", self.doc)
+
+    def test_no_linkify_free_text_or_refs(self):
+        self.assertIn("不推导链接、不自动 linkify", self.doc)
+
+    def test_atomic_same_dir_write(self):
+        self.assertIn("同目录临时副本 → 原子替换（tmp + rename）", self.doc)
+
+    def test_migration_order_check_then_replace_then_bak(self):
+        self.assertIn("`coherd watch-list check --file <候选路径>`", self.doc)
+        self.assertIn("旧 markdown 改名 `.bak` 留底", self.doc)
+
+    def test_migration_failure_preserves_both_files(self):
+        self.assertIn("保持原样", self.doc)
+
+    def test_no_dual_read_and_no_cache_fallback(self):
+        self.assertIn("无并存双读", self.doc)
+        self.assertIn("不回退旧缓存", self.doc)
+
+    def test_readonly_view_graph_by_ref(self):
+        self.assertIn("`coherd watch-list open`", self.doc)
+        self.assertIn("按 ref 划分节点", self.doc)
+        self.assertIn("同一 item 内不同 ref 之间的边照常成图", self.doc)
+        self.assertIn("事实真值", self.doc)
 
 
 class WatcherRegistrationGuardTest(unittest.TestCase):

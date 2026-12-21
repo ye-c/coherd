@@ -1,0 +1,561 @@
+"""watch-list 数据化与只读查看页单测（AC1-AC13）。
+
+测试密闭：HOME 用 tempdir + patch Path.home，绝不碰真实 watch 数据 / 缓存；
+宿主 herdr 环境在 setUpModule 摘净、tearDownModule 还原（有/无宿主 env 两态同绿）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+from typer.testing import CliRunner
+
+from coherd import cli as C
+from coherd import watch_list as W
+
+REPO = Path(__file__).resolve().parent.parent
+HERMETIC_KEYS = (
+    "HERDR_WORKSPACE_ID",
+    "HERDR_PANE_ID",
+    "HERDR_SOCKET_PATH",
+    "HERDR_AGENT_NAME",
+    "COHERD_ROLE",
+)
+_host_env: dict[str, str | None] = {}
+
+
+def setUpModule():
+    _host_env.update({k: os.environ.get(k) for k in HERMETIC_KEYS})
+    for key in HERMETIC_KEYS:
+        os.environ.pop(key, None)
+
+
+def tearDownModule():
+    for key, value in _host_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
+def sample_data() -> dict:
+    return {
+        "schema_version": 1,
+        "meta": {
+            "slug": "owner__repo",
+            "source": "git@github.com:Owner/Repo.git",
+            "updated_at": "2026-12-20T00:00:00Z",
+            "baseline_commit": "abc1234",
+            "ws": "wfa",
+            "notes": "备注 <b>粗体</b>",
+            "cooldown": {"wfa-coordinator": "2026-12-19T00:00:00Z"},
+        },
+        "items": [
+            {
+                "refs": ["issue:301", "pr:329"],
+                "type": "issue/PR",
+                "state": "OPEN",
+                "section": "active",
+                "url": "https://github.com/owner/repo/pull/329",
+                "last_fact": '<img src=x onerror=alert(1)> 结束 </script>',
+                "next": "see http://example.test/next",
+                "source": "gh issue list",
+                "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "refs": ["issue:302"],
+                "type": "issue",
+                "state": "OPEN",
+                "section": "waiting",
+                "url": "javascript:alert(1)",
+                "last_fact": "等前置",
+                "next": "",
+                "source": "gh issue list",
+                "last_verified_at": "2026-12-10T00:00:00Z",
+            },
+            {
+                "refs": ["local:refresh"],
+                "type": "生产刷新",
+                "state": "done",
+                "section": "done",
+                "url": "data:text/html,x",
+                "last_fact": "完成",
+                "next": "",
+                "source": "catalog",
+                "last_verified_at": "2026-12-19T00:00:00Z",
+            },
+        ],
+        "relations": [
+            {
+                "from": "issue:302",
+                "to": "issue:301",
+                "kind": "depends_on",
+                "source": "issue body: blocked by #301",
+                "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "from": "pr:329",
+                "to": "issue:301",
+                "kind": "implements",
+                "source": "PR body: closes #301",
+                "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "from": "issue:301",
+                "to": "pr:329",
+                "kind": "depends_on",
+                "source": "comment: depends on PR #329",
+                "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "from": "issue:302",
+                "to": "issue:999",
+                "kind": "depends_on",
+                "source": "comment: depends on #999",
+                "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "from": "issue:301",
+                "to": "pr:329",
+                "kind": "depends_on",
+                "source": "duplicate edge",
+                "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+        ],
+    }
+
+
+def write_json(path: Path, data: dict) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def init_repo(path: Path, remote: str | None) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True, capture_output=True)
+    if remote:
+        subprocess.run(
+            ["git", "-C", str(path), "remote", "add", "origin", remote],
+            check=True,
+            capture_output=True,
+        )
+    return path
+
+
+class HomeMixin:
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        patcher = mock.patch.object(Path, "home", return_value=self.home)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def canonical(self, slug: str = "owner__repo") -> Path:
+        return W.data_path(slug)
+
+    def cwd_repo(self) -> Path:
+        """供 CLI 缺省 --slug 派生用的临时仓库（remote → owner__repo）。"""
+        return init_repo(self.home / "repo", "git@github.com:Owner/Repo.git")
+
+
+class HermeticEnvTest(unittest.TestCase):
+    """AC13: 宿主 herdr env 不得泄漏进测试进程（摘掉隔离即红）。"""
+
+    def test_host_herdr_env_not_inherited(self):
+        self.assertEqual([], [k for k in HERMETIC_KEYS if k in os.environ])
+
+
+class DeriveSlugTest(HomeMixin, unittest.TestCase):
+    """AC8: 规范夹具全集 + 碰撞读 meta.source。"""
+
+    def test_scp_remote(self):
+        repo = init_repo(self.home / "repo1", "git@github.com:Owner/Repo.git")
+        self.assertEqual("owner__repo", W.derive_slug(repo))
+
+    def test_https_remote(self):
+        repo = init_repo(self.home / "repo2", "https://github.com/Owner/Repo.git")
+        self.assertEqual("owner__repo", W.derive_slug(repo))
+
+    def test_ssh_subgroup_remote(self):
+        repo = init_repo(
+            self.home / "repo3", "ssh://git@gitlab.example.com/group/sub/Repo.git"
+        )
+        self.assertEqual("sub__repo", W.derive_slug(repo))
+
+    def test_local_path_remote(self):
+        repo = init_repo(self.home / "repo4", "/srv/git/Team/Repo.git")
+        self.assertEqual("team__repo", W.derive_slug(repo))
+
+    def test_no_remote_uses_dir_name(self):
+        repo = init_repo(self.home / "My App", None)
+        self.assertEqual("my-app", W.derive_slug(repo))
+
+    def test_non_git_dir_prefixed(self):
+        repo = self.home / "Notes"
+        repo.mkdir()
+        self.assertEqual("nogit-notes", W.derive_slug(repo))
+
+    def test_collision_uses_meta_source_and_short_hash(self):
+        init_repo(self.home / "a", "git@github.com:Owner/Repo.git")
+        write_json(
+            self.canonical(),
+            {"meta": {"source": "git@github.com:Owner/Repo.git"}},
+        )
+        repo = init_repo(self.home / "b", "https://github.com/Owner/Repo.git")
+        expected = "owner__repo-" + hashlib.sha256(
+            b"https://github.com/Owner/Repo.git"
+        ).hexdigest()[:8]
+        self.assertEqual(expected, W.derive_slug(repo))
+
+    def test_same_source_is_not_collision(self):
+        source = "git@github.com:Owner/Repo.git"
+        init_repo(self.home / "a", source)
+        write_json(self.canonical(), {"meta": {"source": source}})
+        self.assertEqual("owner__repo", W.derive_slug(self.home / "a"))
+
+    def test_malformed_remote_does_not_raise_bare_valueerror(self):
+        repo = init_repo(self.home / "bad", "http://[bad")
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.derive_slug(repo)
+        self.assertIn("畸形", str(ctx.exception))
+
+
+class LoadTest(HomeMixin, unittest.TestCase):
+    """AC2 / AC3: 缺失、损坏、版本不符、结构不合规均清晰报错。"""
+
+    def test_load_valid(self):
+        path = write_json(self.home / "candidate.json", sample_data())
+        self.assertEqual(1, W.load_watch_list(path)["schema_version"])
+
+    def test_missing_file_has_clear_error_without_fallback(self):
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(self.canonical())
+        self.assertIn("数据文件不存在", str(ctx.exception))
+        self.assertIn("不回退", str(ctx.exception))
+
+    def test_broken_json_has_clear_error(self):
+        path = self.home / "bad.json"
+        path.write_text("{not json", encoding="utf-8")
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(path)
+        self.assertIn("JSON 损坏", str(ctx.exception))
+
+    def test_wrong_schema_version_has_clear_error(self):
+        data = sample_data()
+        data["schema_version"] = 2
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "v2.json", data))
+        self.assertIn("schema_version", str(ctx.exception))
+
+    def test_missing_field_has_clear_error(self):
+        data = sample_data()
+        del data["items"][0]["refs"]
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "nofield.json", data))
+        self.assertIn("refs[]", str(ctx.exception))
+
+    def test_bad_kind_has_clear_error(self):
+        data = sample_data()
+        data["relations"][0]["kind"] = "related"
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "kind.json", data))
+        self.assertIn("kind", str(ctx.exception))
+
+    def test_missing_meta_key_has_clear_error_with_location(self):
+        data = sample_data()
+        del data["meta"]["notes"]
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "no-notes.json", data))
+        self.assertIn("meta.notes", str(ctx.exception))
+
+    def test_missing_item_field_has_clear_error_with_location(self):
+        data = sample_data()
+        del data["items"][0]["state"]
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "no-state.json", data))
+        self.assertIn("items[0]", str(ctx.exception))
+        self.assertIn("state", str(ctx.exception))
+
+    def test_invalid_item_ref_has_clear_error(self):
+        data = sample_data()
+        data["items"][0]["refs"][0] = "issue:abc"
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "bad-ref.json", data))
+        self.assertIn("refs", str(ctx.exception))
+
+    def test_invalid_relation_endpoint_has_clear_error(self):
+        data = sample_data()
+        data["relations"][0]["to"] = "not-a-ref"
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "bad-to.json", data))
+        self.assertIn("relations[0]", str(ctx.exception))
+        self.assertIn("to", str(ctx.exception))
+
+
+class RenderTest(unittest.TestCase):
+    """AC4 / AC5 / AC6: 安全、链接协议、关系三呈现、图按 ref。"""
+
+    def setUp(self):
+        self.html = W.render_html(sample_data(), "2026-12-21T00:00:00Z")
+
+    def test_no_script_and_no_external_resource(self):
+        self.assertNotIn("<script", self.html)
+        self.assertNotIn("<img", self.html)
+        self.assertNotIn("<img src", self.html)
+        self.assertNotIn("</script>", self.html)
+        self.assertNotIn("@import", self.html)
+
+    def test_metadata_and_three_sections(self):
+        for text in (
+            "页面生成时间",
+            "更新时间",
+            "基线提交",
+            "当前集群",
+            "活跃待办 (Active)",
+            "等待项 (Waiting)",
+            "近期已完成 (Done)",
+        ):
+            self.assertIn(text, self.html)
+
+    def test_escaped_text_everywhere(self):
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", self.html)
+        self.assertIn("&lt;/script&gt;", self.html)
+        self.assertIn("&lt;b&gt;", self.html)
+
+    def test_only_item_url_http_becomes_link_with_rel(self):
+        self.assertIn('href="https://github.com/owner/repo/pull/329"', self.html)
+        self.assertIn('rel="noopener noreferrer"', self.html)
+
+    def test_non_http_url_not_clickable(self):
+        self.assertNotIn("javascript:alert(1)</a>", self.html)
+        self.assertNotIn('href="javascript:', self.html)
+        self.assertNotIn('href="data:', self.html)
+
+    def test_free_text_and_refs_not_linkified(self):
+        self.assertNotIn('href="http://example.test/next"', self.html)
+        self.assertEqual(1, self.html.count("href="))
+
+    def test_inline_relation_semantics(self):
+        for text in ("阻塞于 issue:301", "阻塞 issue:302", "实现 issue:301", "被实现 pr:329"):
+            self.assertIn(text, self.html)
+
+    def test_relation_table_contains_facts(self):
+        for text in ("关系表", "depends_on", "implements", "issue body: blocked by #301", "issue:999"):
+            self.assertIn(text, self.html)
+
+    def test_graph_nodes_by_ref_not_item(self):
+        self.assertIn("分层依赖图", self.html)
+        self.assertIn("<svg", self.html)
+        for ref in ("issue:301", "pr:329", "issue:302", "issue:999"):
+            self.assertIn(f">{ref}</text>", self.html)
+        self.assertIn("stroke-dasharray", self.html)  # 幽灵虚线
+
+    def test_graph_no_self_loop_and_deduped_edges(self):
+        lines = re.findall(r'<line x1="(\d+)" y1="(\d+)" x2="(\d+)" y2="(\d+)"', self.html)
+        self.assertTrue(lines)
+        for x1, y1, x2, y2 in lines:
+            self.assertFalse(x1 == x2 and y1 == y2, "同 item 内 ref 边被压成自环")
+        rows = re.findall(r"<tr><td>", self.html)
+        self.assertEqual(4, len(rows))  # 5 条输入边去重后 4 行
+        self.assertEqual(3, len(lines))  # 环上的 implements 边只在图中断开
+
+    def test_cycle_and_ghost_do_not_hide_facts(self):
+        self.assertIn("阻塞 issue:302", self.html)
+        self.assertIn("issue:999", self.html)
+        self.assertIn("幽灵端点", self.html)
+
+    def test_stale_marks(self):
+        self.assertIn("陈旧（超过 7 天未核验）", self.html)
+
+    def test_malformed_url_is_plain_text_not_link(self):
+        data = sample_data()
+        data["items"][0]["url"] = "http://[bad"
+        rendered = W.render_html(data, "2026-12-21T00:00:00Z")
+        self.assertNotIn("<a ", rendered)
+        self.assertIn("http://[bad", rendered)
+
+
+class AtomicWriteTest(HomeMixin, unittest.TestCase):
+    """AC1 / AC6 / AC7: 缓存原子写、旧缓存不被覆盖、失败不留半写。"""
+
+    def test_atomic_write_replaces_old_cache(self):
+        target = self.home / "cache" / "owner__repo.html"
+        target.parent.mkdir(parents=True)
+        target.write_text("old", encoding="utf-8")
+        W.atomic_write(target, "new")
+        self.assertEqual("new", target.read_text(encoding="utf-8"))
+        self.assertEqual([], [p.name for p in target.parent.glob("*.tmp")])
+
+    def test_failed_write_keeps_old_cache(self):
+        target = self.home / "cache" / "owner__repo.html"
+        target.parent.mkdir(parents=True)
+        target.write_text("old", encoding="utf-8")
+        with mock.patch.object(W.os, "replace", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                W.atomic_write(target, "new")
+        self.assertEqual("old", target.read_text(encoding="utf-8"))
+        self.assertEqual([], [p.name for p in target.parent.glob(".*.tmp")])
+
+    def test_generate_page_writes_cache_without_touching_data(self):
+        data_file = write_json(self.canonical(), sample_data())
+        before = data_file.read_bytes()
+        with mock.patch.object(W, "try_open", return_value=False):
+            target = W.generate_page("owner__repo", "2026-12-21T00:00:00Z")
+        self.assertTrue(target.is_file())
+        self.assertIn("<svg", target.read_text(encoding="utf-8"))
+        self.assertEqual(before, data_file.read_bytes())
+
+
+class CliTest(HomeMixin, unittest.TestCase):
+    """AC1 / AC2 / AC3 / AC7 / AC11 / AC12: open/check CLI 行为。"""
+
+    def setUp(self):
+        super().setUp()
+        self.runner = CliRunner()
+
+    def test_open_success_prints_path_and_page(self):
+        write_json(self.canonical(), sample_data())
+        with (
+            mock.patch.object(W, "try_open", return_value=False),
+            mock.patch.object(Path, "cwd", return_value=self.cwd_repo()),
+        ):
+            result = self.runner.invoke(C.app, ["watch-list", "open"])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn(str(W.cache_path("owner__repo")), result.output)
+        self.assertIn("关系表", W.cache_path("owner__repo").read_text(encoding="utf-8"))
+
+    def test_open_headless_still_exits_zero(self):
+        write_json(self.canonical(), sample_data())
+        with (
+            mock.patch.object(W, "try_open", side_effect=OSError("no browser")),
+            mock.patch.object(Path, "cwd", return_value=self.cwd_repo()),
+        ):
+            result = self.runner.invoke(C.app, ["watch-list", "open"])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn("watch/owner__repo.html", result.output)
+
+    def test_open_missing_data_is_nonzero_without_traceback(self):
+        result = self.runner.invoke(C.app, ["watch-list", "open", "--slug", "owner__repo"])
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("数据文件不存在", result.output)
+        self.assertNotIn("Traceback", result.output)
+        self.assertFalse(W.cache_path("owner__repo").exists())
+
+    def test_open_broken_data_is_nonzero_without_partial_page(self):
+        self.canonical().parent.mkdir(parents=True)
+        self.canonical().write_text("{bad", encoding="utf-8")
+        result = self.runner.invoke(C.app, ["watch-list", "open", "--slug", "owner__repo"])
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("JSON 损坏", result.output)
+        self.assertFalse(W.cache_path("owner__repo").exists())
+
+    def test_check_file_legal_is_readonly(self):
+        canonical = write_json(self.canonical(), sample_data())
+        old_md = self.canonical().parent / "watch-list.md"
+        old_md.write_text("old", encoding="utf-8")
+        candidate = write_json(self.home / "candidate.json", sample_data())
+        before = (canonical.read_bytes(), old_md.read_bytes(), candidate.read_bytes())
+        result = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(candidate)])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertEqual(before, (canonical.read_bytes(), old_md.read_bytes(), candidate.read_bytes()))
+        self.assertFalse(W.cache_path("owner__repo").exists())
+
+    def test_check_file_illegal_preserves_canonical_and_old_md(self):
+        canonical = write_json(self.canonical(), sample_data())
+        old_md = self.canonical().parent / "watch-list.md"
+        old_md.write_text("old", encoding="utf-8")
+        bad = self.home / "bad.json"
+        bad.write_text("{}", encoding="utf-8")
+        before = (canonical.read_bytes(), old_md.read_bytes(), bad.read_bytes())
+        result = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(bad)])
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("schema_version", result.output)
+        self.assertNotIn("Traceback", result.output)
+        self.assertEqual(before, (canonical.read_bytes(), old_md.read_bytes(), bad.read_bytes()))
+
+    def test_check_slug_and_file_are_mutually_exclusive(self):
+        with (
+            mock.patch.object(W, "load_watch_list", side_effect=AssertionError("不该读")),
+            mock.patch.object(W, "derive_slug", side_effect=AssertionError("不该派生")),
+            mock.patch.object(W, "data_path", side_effect=AssertionError("不该取路径")),
+        ):
+            result = self.runner.invoke(
+                C.app,
+                ["watch-list", "check", "--slug", "owner__repo", "--file", str(self.home / "x.json")],
+            )
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("互斥", result.output)
+
+    def test_check_slug_success(self):
+        write_json(self.canonical(), sample_data())
+        result = self.runner.invoke(C.app, ["watch-list", "check", "--slug", "owner__repo"])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn("ok:", result.output)
+
+    def test_open_malformed_url_still_generates_page(self):
+        data = sample_data()
+        data["items"][0]["url"] = "http://[bad"
+        write_json(self.canonical(), data)
+        with (
+            mock.patch.object(W, "try_open", return_value=False),
+            mock.patch.object(Path, "cwd", return_value=self.cwd_repo()),
+        ):
+            result = self.runner.invoke(C.app, ["watch-list", "open"])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertNotIn("Traceback", result.output)
+        page = W.cache_path("owner__repo").read_text(encoding="utf-8")
+        self.assertNotIn("<a ", page)
+        self.assertIn("等前置", page)
+
+    def test_open_malformed_remote_reports_clearly(self):
+        bad_repo = init_repo(self.home / "bad", "http://[bad")
+        with mock.patch.object(Path, "cwd", return_value=bad_repo):
+            result = self.runner.invoke(C.app, ["watch-list", "open"])
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("畸形", result.output)
+        self.assertNotIn("Traceback", result.output)
+
+
+class WrapperRoutingTest(HomeMixin, unittest.TestCase):
+    """AC10: bin/coherd 路由 watch-list，watch 仍废弃报错，既有命令不受影响。"""
+
+    def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ, HOME=str(self.home))
+        return subprocess.run(
+            [str(REPO / "bin" / "coherd"), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+
+    def test_watch_list_check_routed(self):
+        candidate = write_json(self.home / "candidate.json", sample_data())
+        result = self._run("watch-list", "check", "--file", str(candidate))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("ok:", result.stdout)
+
+    def test_watch_still_deprecated_error(self):
+        result = self._run("watch")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("watch", result.stderr + result.stdout)
+
+    def test_existing_task_command_unaffected(self):
+        result = self._run("task", "list", "--ws", "no-such-ws")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue("scope:" in result.stdout or "无 tracker" in result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
