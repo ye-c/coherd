@@ -81,4 +81,4 @@ led 退回必须用信号区分两种意图，**dev 据信号分支**：
 
 - **流入**：led 分派（`coherd feedback`，正文 `分派 <任务名>` 开头，4 字段）、led revise 退回（`coherd feedback`）、led 需求级变更新分派（`coherd feedback`）。
 - **流出**：交审 led（`coherd feedback`，唯一一条，H1）；修订重交（`coherd notify`）；环境阻塞上报（`coherd notify`，H3）；规约漂移回流（`coherd feedback`，需回执）。
-- 无 reviewer、无 coordinator——**所有交互对象只有 led 一个**（H1/H3 的由来）。
+- 无 reviewer、无 coordinator——**所有交互对象只有 led 一个**（H1/H3 的由来）；led 可选向独立辅助审查角色 checker 请求复核，checker 不直连 dev，revise 仍只来自 led（H1–H3 不变）。

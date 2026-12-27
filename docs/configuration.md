@@ -19,7 +19,7 @@ coherd 的配置面很小：各槽位的启动命令 + 布局。所有配置走 
 | `COHERD_LED_CMD` | led | 启动检查者（协调+审查合一）agent 的命令（可带参数） |
 | `COHERD_DEV_CMD` | dev | 启动执行者 agent 的命令（可带参数） |
 
-三角色与 `-s` 互不影响：`-s` 只解析 led/dev 两个 CMD，三角色模式的三个 CMD 在该模式下不使用（反之亦然）。
+三角色与 `-s` 互不影响：`-s` 只解析 led/dev 两个 CMD，三角色模式的三个 CMD 在该模式下不使用（反之亦然）。simple 模式可选的独立辅助审查角色 checker **无启动器 CMD、无启动配置项**，只在 led 所在 workspace 手动加载（`/coherd checker`）。
 
 契约：
 

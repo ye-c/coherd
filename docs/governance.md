@@ -24,7 +24,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 
 1. 显式角色源：`COHERD_ROLE`，其次 `HERDR_AGENT_NAME`；
 2. 否则按当前 pane 查 agent 名：`HERDR_PANE_ID` + `HERDR_SOCKET_PATH` 调 herdr `agent.list`（同 `push.py` 末级 fallback）；
-3. 角色解析：去 `<ws>-` 前缀（`HERDR_WORKSPACE_ID` 小写）→ `<role>[-<n>]` → `role` ∈ {coordinator, executor, reviewer, libero, orchestrator, watcher, led, dev}（`orchestrator` 为正式名，`watcher` 保留为兼容别名）。
+3. 角色解析：去 `<ws>-` 前缀（`HERDR_WORKSPACE_ID` 小写）→ `<role>[-<n>]` → `role` ∈ {coordinator, executor, reviewer, libero, orchestrator, watcher, led, dev, checker}（`orchestrator` 为正式名，`watcher` 保留为兼容别名）。
 
 **显式源优先**：显式角色源（`COHERD_ROLE` / `HERDR_AGENT_NAME`）合法时直接判定，**不查询宿主 socket**；显式源非法时按上列顺序回落下一源；显式源已设但均无法解析 → 返回无法判定，**不回落每事件 socket 查询**（避免非激活会话每回合一次 socket 延迟）。
 

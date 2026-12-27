@@ -57,6 +57,8 @@ case_t2() {
   eq "dev 占 tab pane (tab#2)" "pane-tab-1|dev-cli" "$(grep -F -- 'dev-cli' "$st/runs")"
   eq "rename → wsm1-led" "pane-root-1|wsm1-led" "$(grep -F -- '|wsm1-led' "$st/renames")"
   eq "rename → wsm1-dev" "pane-tab-1|wsm1-dev" "$(grep -F -- '|wsm1-dev' "$st/renames")"
+  eq "simple 启动无 checker rename (默认离线)" "0" "$(grep -cF -- '|wsm1-checker' "$st/renames" || true)"
+  eq "simple 启动无 checker agent 启动" "0" "$(grep -cF -- 'checker' "$st/runs" || true)"
 
   # 送达锚: prompt 点名 dev + 全 kind 先 Enter 提交, 再验 seq 较基线变化 (不用 agent_status != blocked)
   # herdr 升级后 agent prompt 对全 kind 只 paste 不提交, seq 在文本到达即涨(非消费); 需 Enter 后重读确认。

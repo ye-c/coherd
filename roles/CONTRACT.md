@@ -44,6 +44,7 @@
 | ------ | ------ | ------ |
 | libero | 承接用户旁路/辅助需求，不进主循环，被动响应 | `libero.md`（coordinator 侧管理视角见 coordinator.md §8） |
 | orchestrator | 手动加载的辅助角色（队列权威）：持该仓库队列状态机/优先级/下一票/推进时机/路由，向 facilitator 限权开票/推进，按授权分级执行常设平台动作并写 watch-list（`queue[]`/`actions[]`）；不写码、不裁决、不接/不发 4 字段分派、不出 `approve`/`revise`、无 standby 握手。旧名 `watcher` 仅作加载参数级兼容别名 | `orchestrator.md`（数值参数、仓库标识规则与 watch-list/queue/actions 数据契约、授权分级唯一定义处） |
+| checker | simple 模式按需加载的独立辅助审查角色（非槽位、默认离线、单实例） | 定义处 `CONTRACT-simple.md` + `checker.md` |
 
 ## 2. 通信协议
 

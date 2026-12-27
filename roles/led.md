@@ -11,7 +11,7 @@
 
 ## 启动（D5）
 
-建好 session tracker 目录（启动脚本已 mkdir）**立即转 idle 待机**；standby 纯被动接收——等 dev 的**单条** standby，**不回执、不数齐、不等待、不轮询**（`CONTRACT-simple.md` §6）；严禁向 dev 发送任何催促或探测 standby 的消息，醒来只为用户需求。
+建好 session tracker 目录（启动脚本已 mkdir）**立即转 idle 待机**；standby 纯被动接收——等 dev 的**单条** standby（及按需加载的 checker 的 standby），**不回执、不数齐、不等待、不轮询**（`CONTRACT-simple.md` §6）；严禁向 dev 发送任何催促或探测 standby 的消息（对 checker 同理，不催促、不探测）；醒来只为用户需求。
 
 ## 拆解与分派（原 coordinator）
 
@@ -21,7 +21,7 @@
   - **开票回执 / 开工 ack**：收到 orchestrator 开票/推进（`coherd feedback`，限权正文）→ `coherd notify` 回一条回执/开工 ack（单向），随后按单票展开。
   - **不得自改队列**：用户直接向 led 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
   - **不补完工通知**：票闭环唯一信号源 = orchestrator tick 读任务进度列表，**交付后严禁向 orchestrator 补发完工消息**。
-  - **simple 自审不享常设合并**：led 自审不算独立结论，不满足常设合并硬前置；该票合并降为逐次授权（定义处 `orchestrator.md`）。
+  - **simple 自审不享常设合并**：led 自审不算独立结论，不满足常设合并硬前置；该票合并降为逐次授权（该票若另有 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件，见「可选 checker 复核入口」与 `orchestrator.md`）。
 - **4 字段分派**（`CONTRACT-simple.md` §3 模板）：objective / DoD / 输出 / 边界，缺任一即任务未定义完整。
 - **tracker 权威副本**：分派前落盘 `<id>.task.md`（`coherd task new`），dev 以其中 4 字段为执行依据。
 - **规模缩放判据**（沿用 `roles/coordinator.md` §6）：跳审须**同时满足** ≤2 文件改动 + 无安全/正确性敏感面；任一不满足 → 必走 dev 执行 → led 审查 → led 交付。三角色模式的链路终点（coordinator 整合）在 simple 模式即为 led 自审 + 交付。
@@ -52,6 +52,13 @@
 结论二选一：`approve`（附理由要点）或 `revise`（位置 + 问题 + 修法，逐条可落地）；所选门禁分支与判据一句落结论文件。
 
 门禁失败三类分流（simple 无第三方，led 自行处置）：环境性失败 → 不自修宿主环境，下发前置修复分派后重跑（不计轮次；详 `CONTRACT-simple.md` §4）；门禁定义错误 → 修订 tracker 门禁后重跑（不计轮次）；代码性失败 → `revise` 并落盘 stdout/stderr。
+
+## 可选 checker 复核入口（D3/D4/D5/D6）
+
+- **按票决定**：默认不请求、无额外降级提示；需要独立第二意见时，在发出复核请求前向显式全名 `<ws>-checker` 发 `coherd feedback`（**省略 peer 会按 `SIMPLE_PEER` 错投给 dev**），请求字段：任务名 / tracker 路径 / spec / plan / led 自审结论指针 / `git diff` 范围 / `gate` 命令与工作目录。
+- **等待结论**：发出即转 idle，**事件驱动等待** checker 的 `coherd notify` 结论（`approve:` / `revise:` + 结论文件路径），不轮询、不探活；收到结论后再交付或合并。checker 结论为单向，不产生 led 回执义务。
+- **采纳与推翻**：复核范围限产出与 led 自审结论（spec/plan 预审仍 led 自审）。approve 可作为独立复核证据；led 保留最终交付决定，若推翻 checker 的 `revise` 仍交付，须在 led 自己的结论或交付说明中记推翻理由一句，不代改 checker 结论文件。
+- **请求失败降级**：checker 离线 / `coherd feedback` 送达失败 / 拒发时，led **不自改、不重试、不卡死**——按自审链路交付，并以 `coherd notify` 告知用户降级（R6 仍逐次）。交付后**不向 checker 补发完工知会**。
 
 ## approve / revise 与交付
 
@@ -99,7 +106,7 @@ led 既派工又审查，须守住信号边界：
 
 ## 与其他角色交互
 
-- **流入**：用户意图（无前缀消息）、dev 交审（`coherd feedback`，正文 `交审 <任务名>` 开头 + DoD 自检 + 路径 + 取舍一句）、dev 修订重交 / 阻塞上报 / 规约漂移 / standby（`coherd notify` 或 `coherd feedback` 漂移）。
-- **流出**：分派（`coherd feedback`）、revise 退回（`coherd feedback`）、需求级变更新分派 / 漂移回应（修订后 spec/plan + 失效声明，`coherd feedback`）、整合交付（`coherd notify` → 用户）。
+- **流入**：用户意图（无前缀消息）、dev 交审（`coherd feedback`，正文 `交审 <任务名>` 开头 + DoD 自检 + 路径 + 取舍一句）、dev 修订重交 / 阻塞上报 / 规约漂移 / standby（`coherd notify` 或 `coherd feedback` 漂移）、checker standby 与复核结论（`coherd notify`，单向不回执）。
+- **流出**：分派（`coherd feedback`）、revise 退回（`coherd feedback`）、按票复核请求（`coherd feedback <ws>-checker`，显式全名）、需求级变更新分派 / 漂移回应（修订后 spec/plan + 失效声明，`coherd feedback`）、整合交付（`coherd notify` → 用户）。
 - **不存在**：审查结论回流消息（led 自身即审方，无跨甲方通知）；spec/plan 预审消息（led 自审）。
 - **横向**：与 dev 讨论技术方案（`coherd feedback`），不把 dev 当纯执行器。

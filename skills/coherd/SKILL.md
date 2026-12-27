@@ -1,6 +1,6 @@
 ---
 name: coherd
-description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordinator / executor / reviewer / libero / orchestrator / led / dev), 或单独加载某角色职责。用于在任意 pane 手动让 agent 快速具备协作角色。第一个参数指定角色(coordinator|executor|reviewer|libero|orchestrator|led|dev; 短名别名 orch = orchestrator); 仅角色名 = standalone 单 agent 模式; 角色名后跟 peer agent 名 = cluster 集群模式(读公共契约 + 对应 per-role 文档执行完整契约)。led/dev 属 simple 双角色模式, 公共契约是 CONTRACT-simple.md; 省略 peer 时按本 workspace slug 自动配对(见「手动配对」)。orchestrator 为手动加载的队列权威辅助角色, 仅角色名加载(不接 peer 参数); 短名别名 orch 为便捷别名(等同 orchestrator, 不输出弃用提示, 读同一份 orchestrator 角色文档); 旧名 watcher 仅作兼容别名(加载前输出一行弃用提示指向 orchestrator, 读同一份 orchestrator 角色文档)。
+description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordinator / executor / reviewer / libero / orchestrator / led / dev / checker), 或单独加载某角色职责。用于在任意 pane 手动让 agent 快速具备协作角色。第一个参数八选一(coordinator|executor|reviewer|libero|orchestrator|led|dev|checker; 短名别名 orch = orchestrator); 仅角色名 = standalone 单 agent 模式; 角色名后跟 peer agent 名 = cluster 集群模式(读公共契约 + 对应 per-role 文档执行完整契约)。led/dev 属 simple 双角色模式, 公共契约是 CONTRACT-simple.md; 省略 peer 时按本 workspace slug 自动配对(见「手动配对」)。checker 为 simple 模式按需加载的独立辅助审查角色(默认离线、单实例、不接 peer 参数、须在 led 所在 workspace 加载并主动单向 standby led)。orchestrator 为手动加载的队列权威辅助角色, 仅角色名加载(不接 peer 参数); 短名别名 orch 为便捷别名(等同 orchestrator, 不输出弃用提示, 读同一份 orchestrator 角色文档); 旧名 watcher 仅作兼容别名(加载前输出一行弃用提示指向 orchestrator, 读同一份 orchestrator 角色文档)。
 ---
 
 # coherd — 角色加载器
@@ -10,7 +10,7 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
 - pi: /skill:coherd <role> [peer...]
 - Claude Code: /coherd <role> [peer...]
 - 其他 agent CLI (omp/codex/opencode…) 无 slash 命令: 直接喂 bootstrap prompt, 见「手动配对」。
-- <role> 七选一: coordinator | executor | reviewer | libero | orchestrator | led | dev（短名别名: orch = orchestrator；兼容别名: watcher = orchestrator）
+- <role> 八选一: coordinator | executor | reviewer | libero | orchestrator | led | dev | checker（短名别名: orch = orchestrator；兼容别名: watcher = orchestrator）
 
 ## 别名（orch / watcher → orchestrator）
 
@@ -21,9 +21,9 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
 
 ## 双模式
 
-- 无参数 → 提示: Usage: /skill:coherd <coordinator|executor|reviewer|libero|orchestrator|orch|led|dev> [peer...]
-- 无 peer 参数 → standalone: 只加载该角色职责, 不涉及 peer 通信协议。**led/dev 例外**: 省略 peer 即按本 workspace slug 配对(见「手动配对」), 不是孤角色。**orchestrator（含别名 watcher / 短名别名 orch）例外**: 不接 peer 参数, 带了 peer 参数即报错停止加载(不做对端推断)。
-- 有 peer 参数(如 w9-executor w9-reviewer) → cluster: 加载完整契约, 读公共契约(~/.config/coherd/CONTRACT.md; **led/dev 读 CONTRACT-simple.md**)的公共章节 + 自身角色 per-role 文档执行。
+- 无参数 → 提示: Usage: /skill:coherd <coordinator|executor|reviewer|libero|orchestrator|orch|led|dev|checker> [peer...]
+- 无 peer 参数 → standalone: 只加载该角色职责, 不涉及 peer 通信协议。**led/dev 例外**: 省略 peer 即按本 workspace slug 配对(见「手动配对」), 不是孤角色。**orchestrator（含别名 watcher / 短名别名 orch）例外**: 不接 peer 参数, 带了 peer 参数即报错停止加载(不做对端推断)。**checker 例外**: 无真 standalone, 不接 peer 参数, 须在 `<ws>-led` 所在 workspace 的 herdr pane 加载(见「加载守卫」与 cluster 步骤 0)。
+- 有 peer 参数(如 w9-executor w9-reviewer) → cluster: 加载完整契约, 读公共契约(~/.config/coherd/CONTRACT.md; **led/dev/checker 读 CONTRACT-simple.md**)的公共章节 + 自身角色 per-role 文档执行。**checker 不支持 peer 参数**: 带 peer 参数报错停止加载。
 
 ## 加载守卫(上下文判定)
 
@@ -31,6 +31,7 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
 - coordinator / executor / reviewer / led / dev: 需 HERDR_ENV=1; 否则报错并停止加载, 提示起集群或改加载 libero。
 - **led / dev 特例**: 无 HERDR_ENV 时不得静默降级为“全能 agent”——simple 模式靠 led↔dev 两独立实例分离写/审(CONTRACT-simple §1 I1), 单实例既写又审即破铁律。报错时说明: 需在第二个 herdr pane 起对位角色。
 - libero: standalone 无 HERDR_ENV 要求, 脱离集群也成立(面向你, 被动响应)。带 peer 参数走 cluster 需 HERDR_ENV=1, 否则报错提示改 standalone 或进集群。
+- checker: 需 `HERDR_ENV=1` 且处于 `<ws>-led` 所在 workspace 的 herdr pane; **无真 standalone**, 不接 peer 参数; 单实例无 `-n` 序号, rename `<slug>-checker`, 名占报错停、不尝试 `-2`; 主动单向 standby `<ws>-led`, 失败报错停止加载。
 - orchestrator (短名别名 orch / 兼容别名 watcher): 仅角色名加载, **不要求 HERDR_ENV**(无集群环境跳过 rename); 不接 peer 参数、无 standby 握手。
 
 ## 角色职责(standalone 内联, 对齐 CONTRACT.md §1 去 peer 措辞)
@@ -42,6 +43,7 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
 - dev (simple 模式): 实现 led 分派的任务, 产出可验证结果; 承担全部写操作; 阻塞上报 led。职责细节见 ~/.config/coherd/dev.md。
 - libero: 承接用户的旁路/辅助需求, 交叉复核、补上下文、问答; 不进主循环, 被动响应(交互由用户定向发起)。
 - orchestrator: 手动加载的队列权威辅助角色——持该仓库队列状态机/优先级/推进时机与路由, 向 facilitator(coordinator/led)限权开票/推进, 按授权分级执行常设平台动作(合并已过审 PR/关票/重跑本仓门禁)并审计；不写代码、不裁决、不出审查结论、不接/不发 4 字段分派、无 standby。职责细节见 ~/.config/coherd/orchestrator.md。短名 `orch` 为便捷别名（等同 orchestrator，非弃用，读同一份角色文档）；旧名 `watcher` 仅作兼容别名（加载前输出一行弃用提示指向 orchestrator，读同一份角色文档）。
+- checker (simple 模式按需加载): 独立辅助审查角色, 默认离线、单实例、不写码、不直连 dev、不交付用户; 按票复核产出与 led 自审结论并单向回执 led。职责细节见 ~/.config/coherd/checker.md。
 
 - **standalone 通用身份上线(rename, 新磁盘角色均适用)**: 仅角色名加载 = standalone 模式, 无 peer 通信协议。当前 pane 是否 HERDR 集群 pane (HERDR_ENV=1) 决定 rename, 不看 standalone/cluster 标签。HERDR_ENV=1 时互寻址依赖 agent 名 = `${WS_SLUG}-<role>`(CONTRACT §2 名规则), 名字不带该前缀就无法被 peer 寻址。coord/exec/reviewer/led/dev standalone 在集群 pane 内**同样须 rename** 建立寻址名:
   1. `herdr agent rename "$HERDR_PANE_ID" "<slug>-<自身角色>"` (多实例命名 `<slug>-<角色>-<n>`, n ≥ 1, n=1 可省), slug 取本 pane workspace 短号小写(如 HERDR_WORKSPACE_ID=wB → wb-coordinator / wb-executor / wb-reviewer; led/dev 同规则 → wb-led / wb-dev——该前缀同时是 `coherd feedback/notify` 派生自身 role 的依据, 不可省略或改名, 见「手动配对」)
@@ -64,13 +66,14 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
 
 ## cluster 模式执行步骤
 
-0. **身份上线(rename, 六角色通用)**: cluster 加载 = 加入 peer 集群, 互寻址依赖自身 agent 名 = `${WS_SLUG}-<role>`(CONTRACT §2 名规则)。先确认/建立自身名再继续:
-   - slug 取 peer 名前缀小写(peer=w9-executor → w9)或 HERDR_WORKSPACE_ID 短号小写; 目标名 = `<slug>-<自身角色>`(libero → `<slug>-libero`)。**led/dev 未给 peer 参数时 slug 一律取 HERDR_WORKSPACE_ID 小写**。
+0. **身份上线(rename, 七角色通用)**: cluster 加载 = 加入 peer 集群, 互寻址依赖自身 agent 名 = `${WS_SLUG}-<role>`(CONTRACT §2 名规则)。先确认/建立自身名再继续:
+   - slug 取 peer 名前缀小写(peer=w9-executor → w9)或 HERDR_WORKSPACE_ID 短号小写; 目标名 = `<slug>-<自身角色>`(libero → `<slug>-libero`)。**led/dev/checker 未给 peer 参数时 slug 一律取 HERDR_WORKSPACE_ID 小写**; **checker 例外**: 目标名固定 `<slug>-checker`, 单实例无 `-n` 序号。
    - 自身 agent 已为目标名 → 跳过(幂等)。
-   - 否则 `herdr agent rename "$HERDR_PANE_ID" "<目标名>"`; 报 agent_name_taken(槽位已有实例 / bin/coherd 已拉起该槽位)→ 报错停止加载, 不顶替——各角色须独立实例(CONTRACT §1)。
-1. read 公共契约 + 自身角色 per-role 文档: 三角色/libero 读 ~/.config/coherd/CONTRACT.md + {coordinator,executor,reviewer,libero}.md; **led/dev 读 ~/.config/coherd/CONTRACT-simple.md + {led,dev}.md**——simple 模式的交审/revise/上报三段语义与三角色不同, 读 CONTRACT.md 会致错行为(dev.md 开篇有此警告)。
+   - 否则 `herdr agent rename "$HERDR_PANE_ID" "<目标名>"`; 报 agent_name_taken(槽位已有实例 / bin/coherd 已拉起该槽位)→ 报错停止加载, 不顶替——各角色须独立实例(CONTRACT §1); **checker 名占报错停且不尝试 `-2`**。
+1. read 公共契约 + 自身角色 per-role 文档: 三角色/libero 读 ~/.config/coherd/CONTRACT.md + {coordinator,executor,reviewer,libero}.md; **led/dev 读 ~/.config/coherd/CONTRACT-simple.md + {led,dev}.md**——simple 模式的交审/revise/上报三段语义与三角色不同, 读 CONTRACT.md 会致错行为(dev.md 开篇有此警告); **checker 读 ~/.config/coherd/CONTRACT-simple.md + ~/.config/coherd/checker.md, 不读 reviewer.md**。
+   - **checker 主动握手例外**: 读完后 `coherd notify <slug>-led "standby"`(单向、一次性、不回执)并转 idle, 失败报错停止加载, 不重试、不轮询。
 2. 按自身契约 §1 明确自己角色; 消息前缀依自身契约 §2(三角色/libero `[<role>]:` 可选带 `#n`; simple 固定用 `coherd feedback/notify`, 由 CLI 注入 `[<role>|<type>]:` 可选带 `#n`)。
-3. 按自身契约的分派/审查契约运作, peer 名取 args。(libero 除外——不进分派/审查循环; led 审完直接交付, 无跨甲方结论回流)
+3. 按自身契约的分派/审查契约运作, peer 名取 args。(libero 除外——不进分派/审查循环; led 审完直接交付, 无跨甲方结论回流; **checker 例外**——不接 peer 参数, standby 后待机, 仅响应 led 显式全名的按票复核请求并单向 `coherd notify <slug>-led` 回流结论)
 4. 按 §2 用 `coherd feedback <peer> "<body>"` / `coherd notify <peer> "<body>"` 通信——CLI 注入标记并送达(内部调 herdr agent prompt, 自动唤醒 idle 待机者)。**禁手写首前缀**(CLI 会拒收), **禁裸用 herdr agent prompt**(无标记 = 对端当用户消息处理, 且 CLI 无法派生自身 role)。
 
 ## 手动配对（simple 两角色, 不经启动器）
@@ -102,3 +105,4 @@ herdr agent prompt <slug>-dev "读 ~/.agents/skills/coherd/SKILL.md 与 ~/.confi
 - **一键/批量场景**用启动器覆盖 flag: `coherd -s --agent led=codex,dev=opencode`(per-run, 不碰全局 conf; 优先于 `COHERD_*_CMD` 与 PATH 回退)。
 - **禁裸用 herdr agent prompt**: 手动模式同样必须走 `coherd feedback/notify`(理由同 cluster 步骤 4)。
 - libero 与手动配对正交: 无 peer 依赖, 单独加载即可。
+- **checker 按需手动 bootstrap(非启动器配对)**: 在 `<slug>-led` 所在 workspace 的空闲 herdr pane 执行 `/coherd checker`, rename `<slug>-checker`(名占报错停、不试 `-2`), 读 `~/.agents/skills/coherd/SKILL.md`、`~/.config/coherd/CONTRACT-simple.md`、`~/.config/coherd/checker.md`, 然后 `coherd notify <slug>-led "standby"` 并转 idle; 非 cluster 环境或送达失败报错停。后续仅响应 led 显式全名的 `coherd feedback` 复核请求。

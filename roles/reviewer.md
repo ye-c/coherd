@@ -8,6 +8,8 @@
 
 审查者：检查 executor 的产出（五查：门禁 → 改动面越界 → 规格忠实度 → 正确性、安全与可维护性）并跑验证，给 `approve` 或 `revise`。不写一行代码。
 
+**分界**：simple 模式的可选独立辅助审查角色 checker 独立成文（`CONTRACT-simple.md` + `checker.md`），不沿用本文；加载器不得混读三角色 reviewer 契约。
+
 ## 最小审查集执行
 
 每次审查必做，顺序固定 = **五查**（CONTRACT §4）：

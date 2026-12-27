@@ -18,6 +18,7 @@ coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活
 - **executor**（执行者）：实现任务，产出可验证结果。
 - **reviewer**（审查者）：跑验证 + 五查（门禁 → 越界 → 忠实度 → 正确性、安全与可维护性），给 `approve` 或 `revise`。
 - **orchestrator**（队列权威，手动加载；旧名 `watcher` 仅作兼容别名）：持该仓库队列状态机、优先级、推进时机与路由，向 facilitator（coordinator/led）限权开票/推进，按授权分级执行常设平台动作（合并已过审 PR / 关票 / 重跑本仓门禁）并审计，维护按仓库持久化的 watch-list（`~/.config/coherd/watch/`）；不改代码、不裁决、不接/不发 4 字段分派、不出审查结论。契约见 `roles/orchestrator.md`。
+- **checker**（simple 模式可选独立辅助审查角色，手动加载、默认离线）：在 led 所在 workspace 按需 `/coherd checker` 起单实例，对产出与 led 自审结论做独立复核并单向回执 led；不写码、不直连 dev、不交付用户。契约见 `roles/checker.md`。
 - **revise 上限 3 轮**，仍不通过则由 coordinator 仲裁（改判/拆任务/终止）。
 - 三角色是**槽位**：具体 agent CLI 可配置，不绑定任何特定实现（见 docs/configuration.md）。
 
@@ -42,7 +43,7 @@ mkdir -p ~/.config/coherd
 cp roles/CONTRACT.md roles/coordinator.md roles/executor.md roles/reviewer.md roles/libero.md roles/orchestrator.md ~/.config/coherd/
 # 手动安装升级时清掉旧名副本（不留主文件，避免旧 watcher.md 与新文档并存）：
 rm -f ~/.config/coherd/watcher.md   # 或移为 ~/.config/coherd/watcher.md.bak 留底
-cp roles/CONTRACT-simple.md roles/led.md roles/dev.md ~/.config/coherd/   # 双角色简易模式 (-s)
+cp roles/CONTRACT-simple.md roles/led.md roles/dev.md roles/checker.md ~/.config/coherd/   # 双角色简易模式 (-s) + 可选 checker
 mkdir -p ~/.config/coherd/templates                                     # spec/plan 骨架
 cp -R roles/templates/. ~/.config/coherd/templates/                     # 同 spec/plan 骨架
 # 一键版:
@@ -141,10 +142,10 @@ coherd notify   <peer_agent> "<正文>"   # 单向知会：无需回执（ack / 
 - **led** = coordinator + reviewer 合一：拆解分派、跑验证审查、整合交付；**不写码**。
 - **dev** = executor：实现任务，交审只发一条消息给 led（led 兼任审方，无第二条上报）。
 - 写/审分离仍是两个独立 agent 实例——led 不写码，铁律守住。
-- ⚠️ **能力降级**：无独立 reviewer，即**没有独立第二意见**（spec/plan 预审、产出审查都是 led 自审）。需要第三方复核时用默认三角色模式。
+- ⚠️ **能力降级（R1 / R6）**：默认无独立 reviewer，即**没有独立第二意见**（spec/plan 预审、产出审查都是 led 自审，自审票合并降逐次授权）。需要独立第二意见时，可在 led 所在 workspace 按需手动加载 **checker**（`/coherd checker`，默认离线、启动器不拉起）按票复核；该票实际存在 checker 出具且 `head` 可核的 `approve` 结论文件时，满足常设合并独立结论前置，led 自审仍不算独立结论。
 - **revise 上限 3 轮**，超限由 led 自仲裁（改判/拆任务/终止）——简易模式无第三方可升级。
 
-契约见 `roles/CONTRACT-simple.md` + `roles/led.md` / `roles/dev.md`（安装到 `~/.config/coherd/`）。三角色模式的文档与行为**零改动**，两套模式以 `-s` 切换。
+契约见 `roles/CONTRACT-simple.md` + `roles/led.md` / `roles/dev.md` / `roles/checker.md`（安装到 `~/.config/coherd/`）。三角色模式的文档与行为**零改动**，两套模式以 `-s` 切换。
 
 ## 三 agent 协作契约
 

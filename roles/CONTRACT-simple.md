@@ -15,6 +15,7 @@
 | 审查结论回流 reviewer → coordinator/executor | **消息消失**——led 既审又交付，同一 pane 内两动作，无跨甲方通知 |
 | 整合交付 coordinator → 用户 | `led` → 用户 |
 | spec/plan 预审 coordinator → reviewer | **led 内部自审（两者同批）**（能力降级，见 §7） |
+| 独立第二意见（reviewer 槽位 / 产出审查） | led 自审；**checker 可选按需复核**（默认离线、非槽位，见 §1/§4/§7 R1/R6） |
 | libero 旁路管理（coordinator §8） | simple 模式无 libero 槽位；**orchestrator 例外**（orchestrator 仍是队列权威，见 §1 辅助角色 orchestrator 行） |
 | 队列/优先级/推进（orchestrator） | → `orchestrator`（队列权威不变）；simple 开票**只到 led**，不得直发 dev |
 
@@ -31,6 +32,8 @@
 
 **辅助角色 orchestrator（非槽位，手动加载）**：持该仓库队列状态机/优先级/下一票/推进时机/路由；simple 模式开票**只到 led**（不得直发 dev）；**led 为 facilitator（单票负责人）**：spec/plan、拆票、4 字段分派 dev、审查、整合交付；限权与授权分级以 `CONTRACT.md` §3 与 `orchestrator.md`（定义处）为准。
 
+**辅助角色 checker（非槽位，手动加载，默认离线）**：simple 模式按需加载的独立辅助审查角色，按票复核产出与 led 自审结论、只写结论不改产出、不直连 dev、不交付用户；须在 led 所在 workspace 以 `<ws>-checker` 单实例加载，主动单向 standby `<ws>-led`，读本文件与 `roles/checker.md`（不读三角色 `roles/reviewer.md`）；启动器零改动、不拉起、不占自动 tab。职责与权界定义处 `checker.md`。
+
 ## 2. 通信协议与环节→命令映射
 
 协议本体（标记注入、body 格式、fire-and-forget、事件驱动、禁轮询）逐条沿用 `CONTRACT.md` §2；**命令名即语义（=标记名）**，agent 只写 body、不手写前缀。
@@ -46,8 +49,11 @@
 | dev 开工 ack | `coherd notify` | 单向，可选 |
 | dev 阻塞上报 led | `coherd notify` | 单向，唯一路径（H3） |
 | dev standby 握手 | `coherd notify` | 单向，一次性（§6） |
+| led → checker 按票复核请求（显式全名 `<ws>-checker`） | `coherd feedback` | 期待回执（approve / revise 结论） |
+| checker → led 复核结论（approve / revise + 结论文件路径） | `coherd notify` | 单向（D5，不产生 led 回执义务） |
+| checker standby 握手 | `coherd notify` | 单向，一次性（§6） |
 | led 交付 → 用户 | `coherd notify` | 单向 |
-| 审查结论回流 | **不存在** | led 审完直接交付（差异总表） |
+| 三角色审查结论回流 | **不存在** | led 审完直接交付（差异总表）；checker 按票复核结论见上表（单向 notify） |
 | spec/plan 预审 | **无跨角色消息** | led 自审，spec 与 plan 同批（§7 D9） |
 | orchestrator → led 开票 / 推进 | `coherd feedback` | 期待回执的交接（限权正文：只含 ref + 位次/优先级 + 一句目标 + 用户原话约束；唯一豁免尾部一行 `context_pct` 观察） |
 | led → orchestrator 开票回执 / 开工 ack | `coherd notify` | 单向 |
@@ -61,6 +67,8 @@
 **批处理纪律**（同 `CONTRACT.md` §7）：一批票据 = 一条分派消息；同一收件人 60 秒内需要发 ≥2 条同类消息 → 合并为一条。每条消息 = 对端一次完整 agent turn，合并即省一次唤醒。
 
 **省略对端与 ws**：`coherd feedback` / `notify` 的 peer 位在 simple 模式下可留空——CLI 按自身 role 反推唯一对端（led↔dev）；role 不在 led/dev 时 CLI 报 `缺 peer` 并不发送。省略 peer 时正文只能走 `-`（stdin）或 `--body-file`（不可再占 peer 位）。`--ws` 同理缺省取 `HERDR_WORKSPACE_ID` 小写（`coherd feedback` / `notify` / `task new` 一致），env 也未设时报错。
+
+**显式全名警示**：checker 不在 `SIMPLE_PEER` 映射内；led 请求 checker 必须显式写全名 `<ws>-checker`（checker 回 led 亦须显式全名 `<ws>-led`），省略 peer 会按 led↔dev 唯一对端映射**错投给 dev**。
 
 ## 3. 分派契约模板（4 字段）
 
@@ -102,6 +110,8 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 
 结论二选一：`approve`（附理由）或 `revise`（附具体可执行问题清单，每条：位置 + 问题 + 修法）。结论文件记明所走门禁分支与判据一句。
 
+**checker 可选复核入口（D3/D4/D5）**：led 可按票向 `<ws>-checker` 请求独立复核（任务名 / tracker / spec / plan / led 自审结论指针 / `git diff` 范围 / `gate` 命令），发出后**事件驱动等待** checker 的单向结论（不轮询、不探活）再交付或合并；checker 按与本节一致的五查与 `CONTRACT.md` §4「五查第 1 查 A/B 重跑判据」执行，只写结论不改产出，结论单向回 led（`notify`）。未请求 checker 时走下方自审循环，无额外提示；请求失败降级与推翻结论规则见 §7 R1/R6 与 `roles/led.md`。
+
 **门禁失败三类分流**（simple 模式无第三方，由 led 自行处置）：
 
 1. **环境性失败**（依赖缺失、端口占用、无网络、权限不足）→ **led 不自修宿主环境**：下发前置修复分派（4 字段，边界覆盖该环境项）后重跑，**不计返工轮次**；无法通过分派处理则 `coherd notify` 告知用户。
@@ -126,6 +136,7 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 | ------ | ------ | ------ |
 | led | 只读/检索 + 跑验证（编译/测试/复现）；写协作产物（spec / tracker，经 `coherd task` CLI） | 直接编辑代码；改被审产出（须退回 dev）；越过任务工具边界 |
 | dev | 同 `CONTRACT.md` §5 executor 行（单权威处，本文件不复述） | 同 `CONTRACT.md` §5 executor 行 |
+| checker | 只读/检索 + 跑验证；写审查结论（verdict）；只读 git 带 `GIT_OPTIONAL_LOCKS=0` | 写码、改被审产出、改任务记录 / spec / plan / tracker；出 4 字段分派；交付用户；给 dev 发消息；git 写操作与删锁 |
 
 白名单为 `CONTRACT.md` §5 coordinator 行 + reviewer 行的并集；任务级边界（§3）与白名单冲突取交集。**能力分离默认不强制**：零配置路径不注入、不校验权限设置，边界靠契约与流程保障。simple 模式有写权限的槽位建议在受控仓库/沙箱运行。
 
@@ -135,30 +146,31 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 
 - **单 standby（D5）**：dev 启动后读本文件确认身份，以 `coherd notify <led> "standby"` 上报一次，随即**转 idle 待机**。
 - led 侧：**被动接收** dev 的 standby，启动即转 idle 待机，不回执、不数齐、不等待、不轮询；严禁向 dev 发送任何催促或探测 standby 的消息；醒来只为响应用户意图。
-- 握手单向、一次性、不触发 §2 回复义务。led 不检测 dev 状态；未收到上报不追究、不重发——沉默即故障信号，用户自然察觉。
+- **checker standby（可选，D2）**：checker 按需加载后主动单向 `coherd notify <ws>-led "standby"` 一次并转 idle；led 被动接收、**不回执、不数齐、不等待、不轮询**。
+- 握手单向、一次性、不触发 §2 回复义务。led 不检测 dev / checker 状态；未收到上报不追究、不重发——沉默即故障信号，用户自然察觉。
 
 ## 7. 能力降级声明（D9 / R1）
 
 simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须显式**：
 
-- **R1 无独立第二意见**：无独立 reviewer —— spec/plan 预审、产出审查均由 led 自审。**不存在第三方复核**。用户选 simple 即接受此项；需要独立第二意见时切回三角色模式。（用户临时开的外部 session 不改变本条，见 §10。）
+- **R1 默认无独立第二意见**：无独立 reviewer 槽位 —— spec/plan 预审、产出审查默认均由 led 自审，**不存在第三方复核**（checker 默认离线）。用户选 simple 即接受此项；需要独立第二意见时可切回三角色模式，或在 led 所在 workspace 按需手动加载 checker 请求按票复核（§1/§4/§6，spec/plan 预审仍归 led 自审）。（用户临时开的外部 session 不改变本条，见 §10。）
 - **R2 分派与审查同源**：led 既定 DoD 又判 DoD → 自证风险。缓解：DoD 必须可测（§3 硬要求不变）；dev 交审须附 DoD 自检，led 逐条核验（非凭感觉）。**软缓解，非硬隔离**。
 - **R3 单点**：led pane 挂 = 集群挂（与三角色模式 coordinator 挂同理，非新增风险）。
 - **R4 用户误用**：用户可能把 led 当"全能 agent"直接让其写码。**led 不写码**（§5，沿 `CONTRACT.md` §5 coordinator 行）。
 - **R5 流程降级**：revise 超限无第三方仲裁（§4）；无 libero 旁路槽位（差异总表）。
-- **R6 simple 自审票不享常设合并**：simple 模式 led 自审**不算独立结论**，不满足 orchestrator 常设合并硬前置（须三角色 reviewer 的 `approve` 结论文件）；该票合并降为**逐次授权**（定义处 `orchestrator.md`）。
+- **R6 simple 自审票不享常设合并**：simple 模式 led 自审**不算独立结论**，不满足 orchestrator 常设合并硬前置；该票合并降为**逐次授权**，除非该票实际存在 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件（additive 条件，定义处 `orchestrator.md`）。
 
 ## 8. 不变量
 
-- **I1 写/审分离**：led 与 dev 必为两个独立 agent 实例（§1）。
-- **I2 CLI 不编排**：simple 模式复用现有 CLI **零改动**；禁止为角色决策改 CLI。
+- **I1 写/审分离**：led 与 dev 必为两个独立 agent 实例（§1）；按需加载的 checker 亦须为独立实例，不得由 led 或 dev 兼任。
+- **I2 CLI 不编排**：simple 模式复用现有 CLI **零改动**；禁止为角色决策改 CLI（登记 checker 词表项仅为命名/分发/治理一致性，不构成角色决策或启动器改动）。
 - **I3 隔离**：simple 模式不改变三角色模式任何行为；切模式只切 flag + brief + 布局。
 - **I4 消息契约不变**：标记注入、feedback/notify 语义、body 格式逐条沿用。
 - **I5 session 目录与临时目录不变**：仍 `<ws>-<TASK_TS>-$$`，tracker/spec/verdict 文件命名不变；临时文件落点沿用 CONTRACT §3（session `tmp/`，仓根 `tmp/` 禁用）。
 
 ## 9. 事实源与同步
 
-本文件与 `roles/led.md`、`roles/dev.md` 的**唯一事实源是 repo `roles/`**；repo → `~/.config/coherd/` 单向覆盖分发，禁止只改 `~/.config` 副本（`CONTRACT.md` §10）。镜像一致校验需含本模式 3 个文档 + `templates/` 目录逐文件。
+本文件与 `roles/led.md`、`roles/dev.md` 的**唯一事实源是 repo `roles/`**；repo → `~/.config/coherd/` 单向覆盖分发，禁止只改 `~/.config` 副本（`CONTRACT.md` §10）。镜像一致校验需含本模式 4 个文档（`CONTRACT-simple.md` / `led.md` / `dev.md` / `checker.md`）+ `templates/` 目录逐文件。
 
 ## 10. 外部讨论方（用户临时开的外部 session）
 

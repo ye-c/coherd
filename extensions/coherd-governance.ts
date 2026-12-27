@@ -29,6 +29,7 @@ export const CONTRACT_ROLES = [
   "watcher",
   "led",
   "dev",
+  "checker",
 ] as const;
 export type ContractRole = (typeof CONTRACT_ROLES)[number];
 

@@ -41,7 +41,7 @@ PeerListFn = Callable[[], list[str] | None]
 
 
 # 契约角色词表（含手动加载的辅助角色 libero / orchestrator；watcher 保留为兼容别名）
-CONTRACT_ROLES = {"coordinator", "executor", "reviewer", "libero", "orchestrator", "watcher", "led", "dev"}
+CONTRACT_ROLES = {"coordinator", "executor", "reviewer", "libero", "orchestrator", "watcher", "led", "dev", "checker"}
 
 class Identity(NamedTuple):
     role: str

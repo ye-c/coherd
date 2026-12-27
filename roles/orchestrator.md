@@ -61,7 +61,8 @@
 
 1. **合并 PR**：须**同时**满足全部硬前置——
    - CI 通过的 head 与 reviewer 结论针对的 head 与待合并 head 为**同一提交**（SHA 三者一致）；
-   - reviewer 结论须为**三角色模式 reviewer 的 `approve` 结论文件**（simple 模式 led 自审**不算独立结论**）；
+   - 审查结论须为**三角色模式 reviewer 的 `approve` 结论文件**（保持既有 head / 结论文件判据）或 simple 模式 checker 的 `approve` 结论文件（simple 模式 led 自审**不算独立结论**）；
+   - **仅 simple checker 结论**须只读核验独立审查者身份字段（`reviewer`）：值为 `<ws>-checker`（按角色后缀匹配；`reviewer: led` 等 led 自审不算独立结论）；**缺字段 / 不符 / 判不准即逐次**，不探活、不校验在线状态；三角色模式不增身份字段要求；
    - `verdict_path` 须**本机可读**且结论文件 `head` = 待合并 head；**跨机 / 不可读 / 存量 verdict 缺 `head` 或无法解析 → 判不准即逐次**；
    - PR **不触碰**契约/角色文档、安装脚本、CI 配置、secrets/deploy 配置（触碰任一即**降逐次**）；
    - 无合并冲突；

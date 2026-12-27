@@ -532,6 +532,9 @@ class OrchestratorAuthorizationTierTest(unittest.TestCase):
         for anchor in (
             "同一提交",
             "三角色模式 reviewer 的 `approve` 结论文件",
+            "simple 模式 checker 的 `approve` 结论文件",
+            "独立审查者身份字段（`reviewer`）",
+            "**仅 simple checker 结论**须只读核验",
             "不算独立结论",
             "黑名单路径",
             "无合并冲突",

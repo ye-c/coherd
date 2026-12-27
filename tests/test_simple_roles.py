@@ -31,6 +31,13 @@ class SimpleRoleDerivationTest(unittest.TestCase):
         # libero / standalone 兜底: 无前缀原样返回
         self.assertEqual(derive_role("libero", "w5f"), "libero")
 
+    def test_checker_prefix_strip_and_no_implicit_peer(self):
+        # 按需辅助审查角色: 可派生, 但不进 SIMPLE_PEER（请求须显式全名, 防错投 dev）
+        from coherd.push import SIMPLE_PEER
+
+        self.assertEqual(derive_role("w8-checker", "w8"), "checker")
+        self.assertNotIn("checker", SIMPLE_PEER)
+
 
 if __name__ == "__main__":
     unittest.main()

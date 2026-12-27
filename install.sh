@@ -46,9 +46,9 @@ chmod +x "$HERE/bin/coherd" # 幂等: 确保 target 可执行(不 chmod symlink 
 info "已安装 $BIN_DIR/coherd → $HERE/bin/coherd (symlink)"
 
 # ── 拷贝契约文件 (CONTRACT.md + CONTRACT-simple.md + per-role) ──
-#   per-role 含三角色 (coordinator/executor/reviewer/libero/orchestrator) + 双角色简易模式 (led/dev)
+#   per-role 含三角色 (coordinator/executor/reviewer/libero/orchestrator) + 双角色简易模式 (led/dev/checker)
 #   旧名 watcher.md 不再分发: 已装副本移为 watcher.md.bak 清理 (不留主文件)
-ROLE_DOCS=("coordinator" "executor" "reviewer" "libero" "orchestrator" "led" "dev")
+ROLE_DOCS=("coordinator" "executor" "reviewer" "libero" "orchestrator" "led" "dev" "checker")
 [ -f "$HERE/roles/CONTRACT.md" ] || die "缺失 $HERE/roles/CONTRACT.md"
 mkdir -p "$CFG_DIR"
 _install_doc() { # 文件名 → 装到 $CFG_DIR (已有则备份后覆盖; .bak 覆盖式只留一份)
