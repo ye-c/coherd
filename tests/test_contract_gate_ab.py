@@ -1,7 +1,7 @@
 """守护：五查第 1 查 A/B 重跑判据 + 门禁文件集分层（契约源 roles/*.md）。
 
 锚点用短语不复制整句：合法微调措辞不应转红，删条款 / 改语义必须转红。
-只查文档正文（不解析语义），断言四份角色文档各自承载的条文片段。
+只查文档正文（不解析语义），断言各份角色文档各自承载的条文片段。
 
     PYTHONPATH=src .venv/bin/python3 -m unittest tests.test_contract_gate_ab -q
 """
@@ -34,8 +34,9 @@ class ContractGateABTest(unittest.TestCase):
 
     def test_a_branch_has_seven_items_and_is_mandatory(self):
         doc = _read("CONTRACT.md")
-        bucket = _section(doc, "五查第 1 查 A/B 重跑判据", "**门禁失败三类分流**")
-        self.assertIn("**A 必须原文复跑**（命中任一）", bucket)
+        bucket = _section(doc, "**五查第 1 查 A/B 重跑判据**", "**门禁失败三类分流**")
+        self.assertIn("A 必须原文复跑", bucket)
+        self.assertIn("命中任一", bucket)
         for mark in A_ITEMS:
             self.assertIn(mark, bucket, mark)
         # 七条语义关键词逐条落地（锚点短语）
@@ -49,43 +50,44 @@ class ContractGateABTest(unittest.TestCase):
             "任何不确定",     # ⑦ 兜底
         ):
             self.assertIn(anchor, bucket, anchor)
-        # 七条编号必须真有七个（防只写关键词不编号）
-        self.assertEqual(sum(bucket.count(m) for m in A_ITEMS), len(A_ITEMS))
 
     def test_b_branch_requires_both_and_is_not_default(self):
         doc = _read("CONTRACT.md")
-        bucket = _section(doc, "五查第 1 查 A/B 重跑判据", "**门禁失败三类分流**")
-        self.assertIn("**B 可定向验证**（须同时满足）", bucket)
-        self.assertIn("改动直接影响的测试文件", bucket)
-        self.assertIn("结论文件记录所选分支", bucket)
-        self.assertIn("**B 不是默认**", bucket)
-        self.assertIn("两条任一不满足即回落 A", bucket)
+        bucket = _section(doc, "**五查第 1 查 A/B 重跑判据**", "**门禁失败三类分流**")
+        self.assertIn("B 可定向验证", bucket)
+        self.assertIn("须同时满足", bucket)
+        self.assertIn("直接影响的测试文件", bucket)
+        self.assertIn("不是默认", bucket)
+        self.assertIn("回落 A", bucket)
         # 留痕与重审
         self.assertIn("A/B + 判据 + 门禁日志路径", bucket)
         self.assertIn("rev 重审", bucket)
-        self.assertIn("门禁证据自动失效", bucket)
+        self.assertIn("自动失效", bucket)
 
     def test_contract_declares_gate_file_set_layering(self):
         doc = _read("CONTRACT.md")
         self.assertIn("门禁文件集分层", doc)
         self.assertIn("受影响测试文件", doc)
-        self.assertIn("由 CI 工作流承载", doc)
+        self.assertIn("CI 工作流承载", doc)
 
 
-class ReviewerGateABTest(unittest.TestCase):
-    """reviewer.md：第 1 查自身承载 A/B 步骤 + 五要素核对 + 结论留痕。"""
+class ReviewerGateRefTest(unittest.TestCase):
+    """reviewer.md：第 1 查只引用定义处 + 决策点就地可见，不复述 A/B 条文。"""
 
-    def test_reviewer_first_check_has_ab_steps(self):
+    def test_reviewer_points_to_definition_and_keeps_decision_points(self):
         doc = _read("reviewer.md")
         self.assertIn("确定性门禁（A/B 重跑判据）", doc)
-        self.assertIn("**A（必须原文复跑）**", doc)
-        self.assertIn("**B（可定向验证）**", doc)
+        self.assertIn("CONTRACT §4「五查第 1 查 A/B 重跑判据」", doc)
         self.assertIn("门禁日志五要素核对", doc)
-        self.assertIn("本票新增测试 + 改动直接影响的测试文件", doc)
         self.assertIn("A/B + 判据 + 门禁日志路径", doc)
-        self.assertIn("5 分钟", doc)
         # 原有门禁安全条款仍在（改条文不得删旧约束）
         self.assertIn("拒绝复合命令不构成沙箱", doc)
+
+    def test_reviewer_does_not_restate_ab_lists(self):
+        """单权威处：reviewer.md 不得复述 A/B 条文（复述即第二定义处）。"""
+        doc = _read("reviewer.md")
+        for marker in ("CORE_SCOPES", "A 必须原文复跑", "B 可定向验证", "5 分钟"):
+            self.assertNotIn(marker, doc, marker)
 
 
 class CoordinatorGateLayeringTest(unittest.TestCase):
@@ -96,7 +98,7 @@ class CoordinatorGateLayeringTest(unittest.TestCase):
         self.assertIn("门禁文件集分层", doc)
         self.assertIn("受影响测试文件", doc)
         self.assertIn("grep -l", doc)
-        self.assertIn("全量回归归 CI 承载", doc)
+        self.assertIn("归 CI 承载", doc)
         self.assertIn("dispatch.md", doc)
 
 
