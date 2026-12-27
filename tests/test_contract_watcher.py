@@ -771,19 +771,43 @@ class OrchestratorContractFixGuardTest(unittest.TestCase):
         self.assertNotIn(".bak.<ts>", self.contract)
         self.assertIn("覆盖式存 `.bak`，无时间戳", self.contract)
 
-    def test_skill_blocks_legacy_watcher_coexistence(self):
+    def test_skill_silent_watch_list_legacy_check(self):
         skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
         for anchor in (
-            "并存确认",
-            "向用户确认",
-            "<label>-watcher",
-            "已下线",
-            "停止加载",
-            "先下线旧 watcher",
-            "不并存双写者",
+            "遗留检测（静默只读）",
+            "coherd watch-list check",
+            "不调用 `herdr agent list`",
+            "版本不符",
+            "旧 watcher v1 遗留",
+            "询问用户是否迁移到 v2",
+            "coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>",
+            "汇报机器名与结果",
+            "迁移失败如实报错",
+            "不改该文件",
+            "只读 / 不写队列",
+            "静默正常启动",
         ):
             self.assertIn(anchor, skill)
-        self.assertIn("不调用 `herdr agent list` 等探测命令", skill)
+        # 不再要求加载前询问 watcher 下线
+        self.assertNotIn("已下线", skill)
+        self.assertNotIn("并存确认", skill)
+        self.assertNotIn("不并存双写者", skill)
+
+    def test_orchestrator_doc_syncs_silent_legacy_check(self):
+        doc = _read("orchestrator.md")
+        for anchor in (
+            "加载前遗留检测（静默只读）",
+            "coherd watch-list check",
+            "不调用 `herdr agent list`",
+            "版本不符",
+            "旧 watcher v1 遗留",
+            "询问用户是否迁移到 v2",
+            "coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>",
+            "汇报机器名与结果",
+            "不改该文件",
+            "静默正常启动",
+        ):
+            self.assertIn(anchor, doc)
 
     def test_migration_backup_precedes_atomic_replace(self):
         sec = self.doc.split("校验与一次性迁移", 1)[1]
@@ -867,9 +891,16 @@ class OrchestratorContractDetailGuardTest(unittest.TestCase):
     def test_contract_s10_watcher_legacy_note(self):
         self.assertIn("libero/orchestrator.md（旧名 watcher）", self.contract)
 
-    def test_skill_user_confirm_no_agent_list_probe(self):
-        self.assertIn("向用户确认", self.skill)
-        self.assertIn("不调用 `herdr agent list` 等探测命令", self.skill)
+    def test_skill_silent_watch_list_check_no_agent_list_probe(self):
+        self.assertIn("遗留检测（静默只读）", self.skill)
+        self.assertIn("coherd watch-list check", self.skill)
+        self.assertIn("不调用 `herdr agent list`", self.skill)
+        self.assertIn("仅当", self.skill)
+        self.assertIn("版本不符", self.skill)
+        self.assertIn("询问用户是否迁移到 v2", self.skill)
+        self.assertIn("coherd watch-list migrate --file", self.skill)
+        self.assertIn("--owner-machine <本机 hostname -s>", self.skill)
+        self.assertIn("静默正常启动", self.skill)
         self.assertNotIn("并存检测", self.skill)
 
 class RealReverseInjectionTest(unittest.TestCase):

@@ -40,6 +40,10 @@
 - **兼容别名（仅加载参数级别）**：`watcher` 参数**等同** `orchestrator`。加载说明须在加载前输出一行**弃用提示**指向新名 `orchestrator`，并读**同一份** `~/.config/coherd/orchestrator.md`。角色词表（消息角色词表、会话治理角色词、治理扩展）同步支持 `orchestrator`，旧名 `watcher` 保留为兼容别名。
 - **改名范围**：watch-list 数据路径、`coherd watch-list` 命令名与数据文件名**不改**。
 - **加载方式**：`/skill:coherd orchestrator`（或短名别名 `orch`、兼容别名 `watcher`）——**仅角色名，不接 peer 参数**；加载器读到多余 peer 参数即报错停止加载（不做 simple 式的对端推断）。
+- **加载前遗留检测（静默只读）**：加载前**静默**执行 `coherd watch-list check`（cwd 派生 slug；**不调用 `herdr agent list`**，不打断正常启动）。**仅当**输出报**版本不符**（旧 watcher v1 遗留）才**询问用户是否迁移到 v2**：
+  - 用户确认 → 用错误输出中的路径执行 `coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>`，并**汇报机器名与结果**；迁移失败如实报错；
+  - 用户拒绝 → **不改该文件**（后续只读 / 不写队列并提示用户）；
+  - `ok` / 数据文件不存在 / 其它非版本问题 → **不询问**，**静默正常启动**。
 - **静默上线**：`HERDR_ENV=1` 时先 `herdr agent rename "$HERDR_PANE_ID" "<ws-slug>-orchestrator"`；**不发上线消息、无 standby 握手**；非集群环境（`HERDR_ENV` 未设）跳过 rename。
 - **占用即报错**：目标名已被占用（`agent_name_taken`）→ 报错停止加载，**不顶替**；不定义多实例 orchestrator。
 - **出站**：可经 `coherd feedback` / `coherd notify` 向**显式全名** peer（如 `<ws>-coordinator` / `<ws>-led`）发消息；peer 必须写全名，**不推断、不猜对端**（省略 peer 即报错，不扩 simple 模式对端自动推断）。非集群环境无显式 peer 或送达失败 → 只报错或在本地汇报中记录一行，**不静默丢弃**。
