@@ -662,6 +662,22 @@ class OrchestratorAliasLoaderTest(unittest.TestCase):
         self.assertIn("orchestrator.md", self.skill)
         self.assertIn("-orchestrator", self.skill)
 
+    def test_skill_short_alias_orch_is_convenience_not_deprecation(self):
+        # 短名别名 orch = orchestrator：便捷别名，非弃用（不输出弃用提示），读同一份角色文档
+        self.assertIn("短名别名", self.skill)
+        self.assertIn("orch = orchestrator", self.skill)
+        self.assertIn("不输出弃用提示", self.skill)
+        self.assertIn("**短名别名 orch**", self.skill)
+        self.assertIn("<label>-orchestrator", self.skill)
+
+    def test_orchestrator_doc_records_short_alias_orch(self):
+        doc = _read("orchestrator.md")
+        self.assertIn("短名别名（便捷别名）", doc)
+        self.assertIn("`orch` 参数**等同** `orchestrator`", doc)
+        self.assertIn("不输出弃用提示", doc)
+        self.assertIn("同一份", doc)
+        self.assertIn("不接 peer 参数", doc)
+
     def test_no_legacy_watcher_role_doc(self):
         self.assertFalse((ROLES / "watcher.md").exists(), "旧名 watcher.md 主文件应已删除")
         self.assertTrue((ROLES / "orchestrator.md").is_file())
