@@ -55,6 +55,7 @@ def sample_data() -> dict:
             "updated_at": "2026-12-20T00:00:00Z",
             "baseline_commit": "abc1234",
             "ws": "wfa",
+            "owner_machine": "devbox",
             "notes": "备注 <b>粗体</b>",
             "cooldown": {"wfa-coordinator": "2026-12-19T00:00:00Z"},
         },
@@ -137,6 +138,7 @@ def sample_data() -> dict:
                 "state": "active",
                 "ws": "wfa",
                 "mode": "tri",
+                "machine": "devbox",
                 "tracker": "wfa-20261220000000-01",
                 "note": "",
                 "updated_at": "2026-12-20T00:00:00Z",
@@ -147,6 +149,7 @@ def sample_data() -> dict:
                 "state": "queued",
                 "ws": "wfa",
                 "mode": "simple",
+                "machine": "devbox",
                 "updated_at": "2026-12-20T00:00:00Z",
             },
             {
@@ -155,6 +158,7 @@ def sample_data() -> dict:
                 "state": "blocked",
                 "ws": "wfb",
                 "mode": "tri",
+                "machine": "box2",
                 "note": "等外部输入",
                 "updated_at": "2026-12-20T00:00:00Z",
             },
@@ -324,8 +328,9 @@ class LoadTest(HomeMixin, unittest.TestCase):
         self.assertIn("schema_version", str(ctx.exception))
         self.assertIn("需 2", str(ctx.exception))
         self.assertIn("不做 v1 双读", str(ctx.exception))
-        # M1: v1 报错加迁移指路
+        # M1: v1 报错加迁移指路（文档 + migrate 命令）
         self.assertIn("orchestrator.md", str(ctx.exception))
+        self.assertIn("watch-list migrate", str(ctx.exception))
 
     def test_missing_field_has_clear_error(self):
         data = sample_data()
@@ -391,7 +396,7 @@ class QueueValidationTest(HomeMixin, unittest.TestCase):
             self._assert_err(data, f"缺 {key}")
 
     def test_queue_required_fields(self):
-        for field in ("key", "ref", "state", "ws", "mode", "updated_at"):
+        for field in ("key", "ref", "state", "ws", "mode", "machine", "updated_at"):
             data = sample_data()
             del data["queue"][0][field]
             msg = self._assert_err(data, field)
@@ -441,6 +446,29 @@ class QueueValidationTest(HomeMixin, unittest.TestCase):
         extra["ws"] = "wfb"
         data["queue"].append(extra)
         self.assertEqual(4, len(self._load(data)["queue"]))
+
+    def test_cross_machine_same_ws_two_active_is_legal(self):
+        # M2: 双机 (machine, ws) 两轴互不误伤
+        data = sample_data()
+        extra = dict(data["queue"][0])
+        extra["key"] = "t1b"
+        extra["machine"] = "box2"
+        data["queue"].append(extra)
+        self.assertEqual(4, len(self._load(data)["queue"]))
+
+    def test_missing_machine_is_error(self):
+        data = sample_data()
+        del data["queue"][0]["machine"]
+        self._assert_err(data, "machine")
+
+    def test_meta_owner_machine_required(self):
+        for bad in (None, "", "   ", 123):
+            data = sample_data()
+            if bad is None:
+                del data["meta"]["owner_machine"]
+            else:
+                data["meta"]["owner_machine"] = bad
+            self._assert_err(data, "owner_machine")
 
     def test_optional_tracker_and_note_must_be_strings(self):
         data = sample_data()
@@ -745,6 +773,157 @@ class AtomicWriteTest(HomeMixin, unittest.TestCase):
         self.assertIn("<svg", target.read_text(encoding="utf-8"))
         self.assertEqual(before, data_file.read_bytes())
 
+def v1_data() -> dict:
+    data = sample_data()
+    data["schema_version"] = 1
+    del data["meta"]["owner_machine"]
+    del data["queue"]
+    del data["actions"]
+    return data
+
+
+class MigrateTest(HomeMixin, unittest.TestCase):
+    """票D M3: v1 → v2 机械迁移（保真/幂等/坏数据不动/先 .bak 后原子替换/写失败不替换）。"""
+
+    def _v1_file(self, notes: str = "历史备注") -> Path:
+        data = v1_data()
+        data["meta"]["notes"] = notes
+        return write_json(self.home / "watch-list.json", data)
+
+    def test_v1_migrates_to_v2_preserving_fields(self):
+        path = self._v1_file("旧备注内容")
+        original = path.read_bytes()
+        r = W.migrate_watch_list(path, "devbox")
+        self.assertEqual("migrated", r["status"])
+        migrated = W.load_watch_list(path)
+        self.assertEqual(2, migrated["schema_version"])
+        self.assertEqual("devbox", migrated["meta"]["owner_machine"])
+        self.assertEqual([], migrated["queue"])
+        self.assertEqual([], migrated["actions"])
+        self.assertEqual("旧备注内容", migrated["meta"]["notes"])
+        self.assertEqual(v1_data()["items"], migrated["items"])
+        self.assertEqual(v1_data()["relations"], migrated["relations"])
+        # 先备份 .bak, 内容 = 原文件字节
+        bak = path.with_name(path.name + ".bak")
+        self.assertTrue(bak.is_file())
+        self.assertEqual(original, bak.read_bytes())
+        self.assertNotEqual(original, path.read_bytes())
+
+    def test_v2_is_idempotent_and_does_not_write(self):
+        path = write_json(self.home / "watch-list.json", sample_data())
+        before = path.read_bytes()
+        r = W.migrate_watch_list(path, "devbox")
+        self.assertEqual("already_v2", r["status"])
+        self.assertEqual(before, path.read_bytes())
+        self.assertFalse(path.with_name(path.name + ".bak").exists())
+
+    def test_v3_and_bad_json_rejected_without_touching_file(self):
+        path = self._v1_file()
+        data = v1_data()
+        data["schema_version"] = 3
+        write_json(path, data)
+        before = path.read_bytes()
+        with self.assertRaises(W.WatchListError):
+            W.migrate_watch_list(path, "devbox")
+        self.assertEqual(before, path.read_bytes())
+        self.assertFalse(path.with_name(path.name + ".bak").exists())
+
+        bad = self.home / "bad.json"
+        bad.write_text("{broken", encoding="utf-8")
+        before_bad = bad.read_bytes()
+        with self.assertRaises(W.WatchListError):
+            W.migrate_watch_list(bad, "devbox")
+        self.assertEqual(before_bad, bad.read_bytes())
+
+    def test_invalid_v1_content_rejected_before_backup(self):
+        data = v1_data()
+        data["items"][0]["refs"] = ["issue:abc"]
+        path = write_json(self.home / "watch-list.json", data)
+        before = path.read_bytes()
+        with self.assertRaises(W.WatchListError):
+            W.migrate_watch_list(path, "devbox")
+        self.assertEqual(before, path.read_bytes())
+        self.assertFalse(path.with_name(path.name + ".bak").exists())
+
+    def test_owner_machine_required_non_empty(self):
+        path = self._v1_file()
+        for bad in ("", "   "):
+            with self.assertRaises(W.WatchListError) as ctx:
+                W.migrate_watch_list(path, bad)
+            self.assertIn("owner-machine", str(ctx.exception))
+        self.assertEqual(1, json.loads(path.read_text(encoding="utf-8"))["schema_version"])
+
+    def test_write_failure_keeps_original(self):
+        path = self._v1_file()
+        original = path.read_bytes()
+        real = W.atomic_write
+        calls: list[Path] = []
+
+        def flaky(target, text):
+            calls.append(Path(target))
+            if Path(target) == path:
+                raise OSError("disk full")
+            real(target, text)
+
+        with mock.patch.object(W, "atomic_write", side_effect=flaky):
+            with self.assertRaises(W.WatchListError):
+                W.migrate_watch_list(path, "devbox")
+        self.assertEqual(original, path.read_bytes())
+        # 备份先行: .bak 已落且等于原文件
+        self.assertEqual(original, path.with_name(path.name + ".bak").read_bytes())
+        # 顺序: 先 .bak 备份, 再对原路径原子替换(失败)
+        self.assertEqual([path.with_name(path.name + ".bak"), path], calls)
+
+
+class NotesWarnTest(HomeMixin, unittest.TestCase):
+    """票D M5: meta.notes > 2048 字符仅 stderr 一行 WARN, exit 0, 不写文件。"""
+
+    def setUp(self):
+        super().setUp()
+        self.runner = CliRunner()
+
+    def _check_file(self, notes: str):
+        data = sample_data()
+        data["meta"]["notes"] = notes
+        path = write_json(self.home / "candidate.json", data)
+        before = path.read_bytes()
+        res = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(path)])
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertEqual(before, path.read_bytes())
+        return res
+
+    def test_notes_2048_no_warn(self):
+        res = self._check_file("x" * 2048)
+        self.assertNotIn("WARN", res.output)
+
+    def test_notes_2049_warns_without_blocking(self):
+        res = self._check_file("x" * 2049)
+        self.assertIn("WARN", res.output)
+        self.assertIn("notes", res.output)
+        self.assertIn("ok:", res.output)
+
+    def test_notes_warn_via_slug_check(self):
+        data = sample_data()
+        data["meta"]["notes"] = "y" * 2049
+        write_json(self.canonical(), data)
+        res = self.runner.invoke(C.app, ["watch-list", "check", "--slug", "owner__repo"])
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertIn("WARN", res.output)
+        self.assertIn("notes", res.output)
+
+    def test_notes_score_warn_on_migrate(self):
+        data = v1_data()
+        data["meta"]["notes"] = "z" * 2049
+        path = write_json(self.home / "watch-list.json", data)
+        res = self.runner.invoke(
+            C.app,
+            ["watch-list", "migrate", "--file", str(path), "--owner-machine", "devbox"],
+        )
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertIn("WARN", res.output)
+        self.assertIn("notes", res.output)
+
+
 
 class CliTest(HomeMixin, unittest.TestCase):
     """AC1 / AC2 / AC3 / AC7 / AC11 / AC12: open/check CLI 行为。"""
@@ -839,6 +1018,43 @@ class CliTest(HomeMixin, unittest.TestCase):
         self.assertIn("schema_version", result.output)
         self.assertIn("orchestrator.md", result.output)
         self.assertNotIn("Traceback", result.output)
+
+    def test_migrate_cli_v1_to_v2_and_v2_idempotent(self):
+        data = v1_data()
+        path = write_json(self.home / "watch-list.json", data)
+        res = self.runner.invoke(
+            C.app,
+            ["watch-list", "migrate", "--file", str(path), "--owner-machine", "devbox"],
+        )
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertIn("已迁移 v1 → v2", res.output)
+        self.assertIn("queue[]/actions[] 已置空", res.output)
+        self.assertEqual(2, json.loads(path.read_text(encoding="utf-8"))["schema_version"])
+        self.assertTrue(path.with_name(path.name + ".bak").is_file())
+        res2 = self.runner.invoke(
+            C.app,
+            ["watch-list", "migrate", "--file", str(path), "--owner-machine", "devbox"],
+        )
+        self.assertEqual(0, res2.exit_code, res2.output)
+        self.assertIn("已是 v2", res2.output)
+
+    def test_migrate_cli_bad_json_nonzero_no_traceback(self):
+        path = self.home / "bad.json"
+        path.write_text("{broken", encoding="utf-8")
+        before = path.read_bytes()
+        res = self.runner.invoke(
+            C.app,
+            ["watch-list", "migrate", "--file", str(path), "--owner-machine", "devbox"],
+        )
+        self.assertNotEqual(0, res.exit_code)
+        self.assertIn("JSON 损坏", res.output)
+        self.assertNotIn("Traceback", res.output)
+        self.assertEqual(before, path.read_bytes())
+
+    def test_migrate_cli_requires_owner_machine(self):
+        path = write_json(self.home / "v1.json", v1_data())
+        res = self.runner.invoke(C.app, ["watch-list", "migrate", "--file", str(path)])
+        self.assertNotEqual(0, res.exit_code)
 
     def test_check_slug_and_file_are_mutually_exclusive(self):
         with (

@@ -78,7 +78,7 @@ unset _rd _install_doc ROLE_DOCS
 for _wl in "$CFG_DIR"/watch/*/watch-list.json; do
   [ -f "$_wl" ] || continue
   if grep -Eq '"schema_version"[[:space:]]*:[[:space:]]*1([^0-9]|$)' "$_wl"; then
-    info "警告: $_wl 仍为 schema_version 1 — 新 CLI 强制 v2 (不做 v1 双读); 按 roles/orchestrator.md「校验与一次性迁移」节: 先备份 .bak → 候选校验 → 原子替换"
+    info "警告: $_wl 仍为 schema_version 1 — 新 CLI 强制 v2 (不做 v1 双读); 运行 coherd watch-list migrate --file $_wl --owner-machine <本机短名> (先备份 .bak → 候选校验 → 原子替换; 步骤见 roles/orchestrator.md「校验与一次性迁移」节)"
   fi
 done
 unset _wl

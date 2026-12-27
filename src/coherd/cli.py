@@ -608,11 +608,43 @@ def watch_list_check(
             if file is not None
             else W.data_path(slug or W.derive_slug(Path.cwd()))
         )
-        W.load_watch_list(path)
+        data = W.load_watch_list(path)
     except W.WatchListError as e:
         _fatal(str(e))
         return
+    warn = W.notes_warn((data.get("meta") or {}).get("notes"))
+    if warn:
+        typer.echo(warn, err=True)
     typer.echo(f"ok: {path}")
+
+
+@watch_list_app.command(name="migrate")
+def watch_list_migrate(
+    file: str = typer.Option(
+        ..., "--file", help="待迁移的 v1 watch-list.json（仅 v1；原文件先备份 .bak 再原子替换）"
+    ),
+    owner_machine: str = typer.Option(
+        ..., "--owner-machine", help="本机唯一写者短名（必填不猜；取 hostname -s 小写）"
+    ),
+) -> None:
+    """v1 → v2 机械迁移：补空 queue[]/actions[] 与 meta.owner_machine，其余字段保真。
+
+    队列语义填充仍归 orchestrator / 人工；已是 v2 幂等提示 exit 0；坏数据/其它版本报错不动原文件。
+    """
+    try:
+        r = W.migrate_watch_list(Path(file), owner_machine)
+    except W.WatchListError as e:
+        _fatal(str(e))
+        return
+    if r["status"] == "already_v2":
+        typer.echo(f"已是 v2，无需迁移: {r['path']}")
+    else:
+        typer.echo(
+            f"已迁移 v1 → v2: {r['path']}（备份 {r['backup']}）；"
+            "queue[]/actions[] 已置空——语义填充归 orchestrator/人工"
+        )
+    if r.get("notes_warn"):
+        typer.echo(r["notes_warn"], err=True)
 
 
 if __name__ == "__main__":

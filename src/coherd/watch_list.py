@@ -29,6 +29,8 @@ QUEUE_STATES = ("queued", "active", "blocked", "done")
 QUEUE_MODES = ("tri", "simple")
 ACTION_KINDS = ("merge", "close", "rerun")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+# meta.notes 超阈只向 stderr 打一行 WARN（非阻断，不设 error 开关；票D M5）
+NOTES_WARN_CHARS = 2048
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 # 视觉令牌与组件样式唯一取值源（已审计基线 watch-redesign.css；规则内不得散落色值）。
@@ -273,9 +275,8 @@ def _valid_ref(ref: object) -> bool:
     return _valid_local_ref(ref)
 
 
-def load_watch_list(path: Path) -> dict:
-    """校验并加载数据文件；缺失 / 损坏 / 版本不符 → WatchListError。"""
-    p = Path(path)
+def _read_raw_json(p: Path) -> tuple[dict, str]:
+    """读 JSON 原始文本并解析为顶层对象；缺失 / 读失败 / 损坏 → WatchListError。"""
     if not p.is_file():
         raise WatchListError(f"数据文件不存在: {p}（不回退旧 markdown / .bak / 旧缓存）")
     try:
@@ -290,11 +291,29 @@ def load_watch_list(path: Path) -> dict:
         ) from e
     if not isinstance(data, dict):
         raise WatchListError(f"数据结构不合规: {p}: 顶层须为对象")
+    return data, raw
+
+
+def notes_warn(notes: object) -> str | None:
+    """meta.notes 超阈提示（仅 WARN 文案；None = 不告警）。"""
+    if isinstance(notes, str) and len(notes) > NOTES_WARN_CHARS:
+        return (
+            f"WARN: meta.notes 长度 {len(notes)} 字符 > {NOTES_WARN_CHARS}"
+            "（仅提醒未阻断）；建议人工把队列状态迁入 queue[] 后压缩 notes"
+        )
+    return None
+
+
+def load_watch_list(path: Path) -> dict:
+    """校验并加载数据文件；缺失 / 损坏 / 版本不符 → WatchListError。"""
+    p = Path(path)
+    data, _raw = _read_raw_json(p)
     version = data.get("schema_version")
     if isinstance(version, bool) or version != 2:
         raise WatchListError(
-            f"schema_version 不符（需 2，不做 v1 双读；v1 迁移步骤见 "
-            f"roles/orchestrator.md「校验与一次性迁移」节）: {p} (got {version!r})"
+            f"schema_version 不符（需 2，不做 v1 双读；v1 迁移运行 "
+            f"coherd watch-list migrate --file <path> --owner-machine <name>，"
+            f"步骤见 roles/orchestrator.md「校验与一次性迁移」节）: {p} (got {version!r})"
         )
     for key, expected in (
         ("meta", dict),
@@ -311,6 +330,10 @@ def load_watch_list(path: Path) -> dict:
     for key in ("slug", "source", "updated_at", "baseline_commit", "ws", "notes"):
         if not isinstance(meta.get(key), str):
             raise WatchListError(f"数据结构不合规: {p}: meta.{key} 缺失或类型错误")
+    if not isinstance(meta.get("owner_machine"), str) or not meta["owner_machine"].strip():
+        raise WatchListError(
+            f"数据结构不合规: {p}: meta.owner_machine 缺失或须为非空字符串"
+        )
     if not isinstance(meta.get("cooldown"), dict):
         raise WatchListError(f"数据结构不合规: {p}: meta.cooldown 缺失或类型错误")
     for i, item in enumerate(data["items"]):
@@ -353,13 +376,13 @@ def load_watch_list(path: Path) -> dict:
 
 
 def _validate_queue(p: Path, queue: list[dict]) -> None:
-    """queue[] 校验（v2）：必填字段、state/mode 枚举、ref 合法、same-ws 至多 1 active、blocked 必带非空 note。"""
-    active_ws: set[str] = set()
+    """queue[] 校验（v2）：必填字段、state/mode 枚举、ref 合法、同 (machine,ws) 至多 1 active、blocked 必带非空 note。"""
+    active_keys: set[tuple[str, str]] = set()
     for i, item in enumerate(queue):
         where = f"{p}: queue[{i}]"
         if not isinstance(item, dict):
             raise WatchListError(f"数据结构不合规: {where}: 须为对象")
-        for key in ("key", "ref", "state", "ws", "mode", "updated_at"):
+        for key in ("key", "ref", "state", "ws", "mode", "machine", "updated_at"):
             value = item.get(key)
             if not isinstance(value, str) or not value:
                 raise WatchListError(f"数据结构不合规: {where}: 缺 {key} 或须为非空字符串")
@@ -379,11 +402,13 @@ def _validate_queue(p: Path, queue: list[dict]) -> None:
         if item["state"] == "blocked" and not (item.get("note") or "").strip():
             raise WatchListError(f"数据结构不合规: {where}: blocked 必带非空 note")
         if item["state"] == "active":
-            if item["ws"] in active_ws:
+            active_key = (item["machine"], item["ws"])
+            if active_key in active_keys:
                 raise WatchListError(
-                    f"数据结构不合规: {where}: ws={item['ws']} 同时至多 1 个 active"
+                    f"数据结构不合规: {where}: (machine={item['machine']}, ws={item['ws']}) "
+                    "同时至多 1 个 active"
                 )
-            active_ws.add(item["ws"])
+            active_keys.add(active_key)
 
 
 def _validate_actions(p: Path, actions: list[dict]) -> None:
@@ -420,6 +445,73 @@ def _validate_actions(p: Path, actions: list[dict]) -> None:
             raise WatchListError(
                 f"数据结构不合规: {where}: sha 须为 7–40 位十六进制: {sha!r}"
             )
+
+
+def migrate_watch_list(path: Path, owner_machine: str) -> dict:
+    """v1 → v2 机械迁移（M3）：保真 meta/items/relations 与 notes，补空 queue[]/actions[] 与 meta.owner_machine。
+
+    顺序：构造候选 → 临时文件校验通过 → 原文件备份 `.bak`（覆盖式）→ 原子替换。
+    仅接受 v1；已是 v2 → 幂等提示不写；其它版本/坏 JSON/校验失败/写失败 → 原文件不动。
+    """
+    p = Path(path)
+    if not isinstance(owner_machine, str) or not owner_machine.strip():
+        raise WatchListError("--owner-machine 必填非空（不猜 hostname；取本机 hostname -s 小写短名）")
+    data, raw = _read_raw_json(p)
+    version = data.get("schema_version")
+    if isinstance(version, bool) or version not in (1, 2):
+        raise WatchListError(
+            f"仅支持 v1 迁移（版本 {version!r} 不支持；原文件未改动）: {p}"
+        )
+    if version == 2:
+        load_watch_list(p)  # 已是 v2：校验通过即幂等提示，不写任何文件
+        notes = (data.get("meta") or {}).get("notes")
+        return {
+            "status": "already_v2",
+            "path": str(p),
+            "backup": None,
+            "notes_warn": notes_warn(notes),
+        }
+    new = dict(data)
+    new["schema_version"] = 2
+    meta = dict(data.get("meta") or {})
+    meta["owner_machine"] = owner_machine.strip()
+    new["meta"] = meta
+    new["queue"] = []
+    new["actions"] = []
+    new_text = json.dumps(new, ensure_ascii=False, indent=2) + "\n"
+    # 先写临时候选并过 v2 完整校验（失败不动原文件）
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.migrate.tmp")
+    try:
+        try:
+            tmp.write_text(new_text, encoding="utf-8")
+        except OSError as e:
+            raise WatchListError(f"迁移写临时候选失败（原文件未改动）: {p}: {e}") from e
+        try:
+            load_watch_list(tmp)
+        except WatchListError:
+            raise
+        # 备份先行（覆盖式 .bak），再原子替换；写失败原文件保持
+        bak = p.with_name(p.name + ".bak")
+        try:
+            atomic_write(bak, raw)
+        except OSError as e:
+            raise WatchListError(f"迁移备份 .bak 失败（原文件未改动）: {bak}: {e}") from e
+        try:
+            atomic_write(p, new_text)
+        except OSError as e:
+            raise WatchListError(
+                f"迁移原子替换失败（原文件保持，备份在 {bak}）: {p}: {e}"
+            ) from e
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    notes = meta.get("notes")
+    return {
+        "status": "migrated",
+        "path": str(p),
+        "backup": str(bak),
+        "notes_warn": notes_warn(notes),
+    }
 
 
 def atomic_write(path: Path, text: str) -> None:

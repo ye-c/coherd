@@ -576,7 +576,8 @@ class OrchestratorBoundaryGovernanceTest(unittest.TestCase):
             "不写 spec/plan",
             "不改任务记录、不开 tracker",
             "不产出/不修改审查结论",
-            "不接分派、不执行分派",
+            "不接受 facilitator（coordinator/led）的 4 字段分派",
+            "用户直接指令不受限",
             "watch-list / 队列 / 动作字段仅 orchestrator 写",
         ):
             self.assertIn(anchor, self.doc)
@@ -626,7 +627,7 @@ class QueueDataContractV2Test(unittest.TestCase):
 
     def test_queue_invariants(self):
         self.assertIn("优先级 = 数组顺序", self.doc)
-        self.assertIn("同一 `ws` 同时至多 1 个 `active`", self.doc)
+        self.assertIn("同一 **`(machine, ws)`** 同时至多 1 个 `active`", self.doc)
         self.assertIn("`blocked` 必须带非空 `note`", self.doc)
 
     def test_tracker_is_pointer_only(self):
@@ -756,13 +757,104 @@ class OrchestratorCrossReviewFixesTest(unittest.TestCase):
 
     def test_skill_blocks_legacy_watcher_coexistence(self):
         skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
-        for anchor in ("并存检测", "<label>-watcher", "先下线旧 watcher", "不并存双写者"):
+        for anchor in (
+            "并存确认",
+            "向用户确认",
+            "<label>-watcher",
+            "已下线",
+            "停止加载",
+            "先下线旧 watcher",
+            "不并存双写者",
+        ):
             self.assertIn(anchor, skill)
+        self.assertIn("不调用 `herdr agent list` 等探测命令", skill)
 
     def test_migration_backup_precedes_atomic_replace(self):
         sec = self.doc.split("校验与一次性迁移", 1)[1]
         self.assertLess(sec.index("改名 `.bak` 留底"), sec.index("原子替换"))
 
+
+
+class Pr42TicketDGuardTest(unittest.TestCase):
+    """票D（PR #42 评论修复）：M1–M5 与 nit1–4 契约守卫。"""
+
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+        self.contract = _read("CONTRACT.md")
+        self.simple = _read("CONTRACT-simple.md")
+        self.reviewer = _read("reviewer.md")
+        self.skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
+
+    def test_m1_contract_simple_orchestrator_exception(self):
+        self.assertIn("orchestrator 例外", self.simple)
+        self.assertNotIn("辅助角色不进本模式", self.simple)
+
+    def test_m2_owner_machine_and_queue_machine_fields(self):
+        for anchor in (
+            "`owner_machine`（必填非空串：本 watch-list 文件的唯一写者机器",
+            "| `machine` | 是 | 目标执行机器",
+            "同一 **`(machine, ws)`** 同时至多 1 个 `active`",
+            "同 **`(machine, ws)`** ≤1 active",
+            "支持双机快照同步，但单机单写者 / 只读镜像",
+        ):
+            self.assertIn(anchor, self.doc)
+        self.assertNotIn("同 ws ≤1 active", self.doc)
+        self.assertNotIn("非跨仓库 / 跨机", self.doc)
+
+    def test_m2_mirror_rules_documented(self):
+        for anchor in (
+            "写权与只读镜像规则",
+            "只读镜像模式",
+            "不写任何字段",
+            "tick 只读不推进",
+            "接管写权 = 人工改 `meta.owner_machine`",
+            "镜像机的项仅作计划",
+        ):
+            self.assertIn(anchor, self.doc)
+
+    def test_m2_merge_verdict_cross_machine_downgrade(self):
+        for anchor in ("本机可读", "跨机 / 不可读 / 存量 verdict 缺 `head`"):
+            self.assertIn(anchor, self.doc)
+
+    def test_m3_mechanical_migrate_documented(self):
+        for anchor in (
+            "coherd watch-list migrate --file <path> --owner-machine <name>",
+            "机械骨架迁移",
+            "队列语义填充、归属机器确认仍归 orchestrator / 人工",
+            "migrate 不自动改 notes",
+        ):
+            self.assertIn(anchor, self.doc)
+
+    def test_m4_historical_verdict_without_head(self):
+        for anchor in ("历史结论缺 `head` 字段视为无 SHA 依据", "不改写存量"):
+            self.assertIn(anchor, self.reviewer)
+        self.assertIn("存量 verdict 缺 `head`", self.doc)
+
+    def test_m5_notes_warn_documented(self):
+        for anchor in (
+            "超 2048 字符时 `coherd watch-list check` 仅向 stderr 打一行 WARN",
+            "不设 error 开关",
+            "不做启发式",
+        ):
+            self.assertIn(anchor, self.doc)
+
+    def test_nit3_watchlist_code_change_ban(self):
+        self.assertIn("不得要求或实施变更 watch-list 数据路径/命令名的代码改动", self.doc)
+        self.assertIn("属开发面，走 facilitator 开票", self.doc)
+        self.assertNotIn("修改 watch-list 数据路径/命令名。", self.doc)
+
+    def test_nit4_dispatch_distinction(self):
+        self.assertIn("不接受 facilitator（coordinator/led）的 4 字段分派", self.doc)
+        self.assertIn("用户直接指令不受限", self.doc)
+        self.assertNotIn("不接分派、不执行分派", self.doc)
+
+    def test_nit2_s10_listing(self):
+        self.assertIn("libero/orchestrator.md（旧名 watcher）", self.contract)
+
+    def test_nit1_skill_user_confirm_no_probe(self):
+        self.assertIn("向用户确认", self.skill)
+        self.assertIn("不调用 `herdr agent list` 等探测命令", self.skill)
+        self.assertNotIn("并存检测", self.skill)
 
 class RealReverseInjectionTest(unittest.TestCase):
     """AC11 / D1: 真实反向注入——副本 roles 目录删关键约束后，跑真实守卫测试断言失败。"""

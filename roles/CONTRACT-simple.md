@@ -15,7 +15,7 @@
 | 审查结论回流 reviewer → coordinator/executor | **消息消失**——led 既审又交付，同一 pane 内两动作，无跨甲方通知 |
 | 整合交付 coordinator → 用户 | `led` → 用户 |
 | spec/plan 预审 coordinator → reviewer | **led 内部自审（两者同批）**（能力降级，见 §7） |
-| libero 旁路管理（coordinator §8） | simple 模式无 libero 槽位；辅助角色不进本模式 |
+| libero 旁路管理（coordinator §8） | simple 模式无 libero 槽位；**orchestrator 例外**（orchestrator 仍是队列权威，见 §1 辅助角色 orchestrator 行） |
 | 队列/优先级/推进（orchestrator） | → `orchestrator`（队列权威不变）；simple 开票**只到 led**，不得直发 dev |
 
 角色名沿用 `${WS_SLUG}-<role>` 约定：`<ws>-led` / `<ws>-dev`（非裸单词）。CLI 按 `${ws}-` 前缀派生 role，不硬编码角色名，故无需新映射表。
