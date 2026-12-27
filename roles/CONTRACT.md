@@ -16,7 +16,7 @@
 | event / 事件 | herdr 生命周期事件（如 idle/done），契约交接的触发信号 | §7 |
 | idle / 待机 | herdr 层 pane 挂起态：不运行、等待 feedback/notify 唤醒。**agent 侧可执行定义 = 结束本回合即待机**：发出最后一条消息后本回合不再产生任何动作，宿主挂起与否无需自证、无需向任何 peer 确认唤醒是否生效（唤醒由 `coherd feedback`/`notify` 投递保证）。**≠ agent CLI 层（如 pi hub-wait）的空闲表示**（后者不阻塞 ≠ pane 挂起，不可用作等待或状态检查手段）；**"等待下一环" = 转 idle，不是轮询** | §7 |
 | 轮询 (polling) | sleep 循环 + 反复 pull 取消息；契约**禁止**的等待方式 | §7 |
-| 分派 (dispatch) | coordinator→executor 带 4 字段（objective/DoD/输出/边界）的任务消息；4 字段分派唯一归 facilitator（coordinator / led），orchestrator 永不发 4 字段 | §3 |
+| 分派 (dispatch) | facilitator（coordinator / led）→ executor/dev 带 4 字段（objective/DoD/输出/边界）的任务消息；4 字段分派唯一归 facilitator（coordinator / led），orchestrator 永不发 4 字段 | §3 |
 | facilitator | 单票负责人：三角色 coordinator / simple led；持单票内全部（spec/plan、拆票、4 字段分派、审阅、整合交付）；队列状态机/优先级/推进归 orchestrator（二者分层见 §3） | §1/§3 |
 | 开票 / 推进 (orchestrator→facilitator) | orchestrator 向 facilitator 发的队列推进信号：只允许 ref + 队列位次/优先级 + 一句目标 + 用户原话约束（如有）；禁止 DoD/边界/白名单/实现路径或任何 4 字段，正文禁用「分派」二字；simple 模式只到 led（定义处见 `orchestrator.md`） | §2/§3 |
 | 回流 | 结论/状态消息上报 coordinator（approve/revise/阻塞） | §2 |
@@ -100,7 +100,7 @@ coordinator→executor 每条任务**必须**包含以下 4 字段，缺失即�
 
 **分派权唯一归属**：4 字段分派唯一归属 facilitator——`coordinator → executor` 与 `led → dev`；**orchestrator 永不发 4 字段**（只发限权开票/推进，定义处 `orchestrator.md`、消息边界见 §2），simple 模式开票只到 led，不得直发 dev。
 
-**队列写入口唯一**：用户直接向 coordinator/led 下指令改变队列（新票/插队/取消）时，facilitator **不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话）由 orchestrator 落盘排队。**票闭环唯一信号源** = orchestrator 在其 tick 读任务进度列表；**禁止协调者交付后向 orchestrator 补发完工消息**。
+**队列写入口唯一**：用户直接向 coordinator/led 下指令改变队列（新票/插队/取消）时，facilitator **不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话）由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：facilitator 不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。**票闭环唯一信号源** = orchestrator 在其 tick 读任务进度列表；**禁止协调者交付后向 orchestrator 补发完工消息**。
 
 - **外部事实检索授权（本处是与 §5 executor 行配套的授权入口定义处）**：边界字段的默认值是**不查**；分派确需外部事实（官方文档、协议/格式规范、生僻 API 行为、报错诊断）时，在「边界」内显式写 `允许检索:<主题>`（可多条，主题写具体对象而非「随便查」）。**未写=默认禁查**，executor 不得擅自发散检索。executor 缺事实且未获授权时不自查也不猜——按 `executor.md`「阻塞上报与漂移回流」走 `notify` 请 coordinator 代查或追加授权后重派。哪些场景值得查，定义处见 `coordinator.md` Step 0、`reviewer.md` 预审第 3 查与五查第 5 条，本处不复述。
 
@@ -223,7 +223,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 - executor/reviewer 启动后读 CONTRACT.md 确认身份, 以 `coherd notify` 向 coordinator 发一次 `standby` 上报（§0 standby/握手, notify 单向不回; 环节映射见 §7 D10）, 随即**转 idle 待机**（herdr 层 pane 挂起; 非 agent CLI 层 hub-wait 等机制, 见 §0 idle）。coordinator 启动确认身份后**立即转 idle 待机**，standby **纯被动接收**，全程事件驱动(§7 下条)。**此握手单向、一次性、不触发 §2 回复义务**——coordinator 不回"收到"，exec/rev 不等回复；coordinator **不等待、不数齐、不轮询(§0)、严禁向 peer 发送任何催促/探测/索要 standby 的消息（包括严禁使用 `herdr agent prompt` 或 `coherd notify/feedback`）**；未收到上报不追究、不探测——沉默即故障信号，用户自然察觉，coordinator 醒来只为响应用户意图。
 - executor 完成 → 直接提交 reviewer 审查（reviewer 读产物验证），结论 approve 单向回流 coordinator；结论 revise 必须退回 executor（并单向抄送 coordinator 进度）；环境/依赖类阻塞 → `coherd notify` 上报 coordinator（原因 + 已尝试手段）；规约漂移 → `coherd feedback` 回流 coordinator（见 §4）；revise 循环 rev→exe→rev 不经 coordinator（仅单向抄送），超 §4 上限（3 轮）才介入仲裁。
 - feedback/notify 遵循 §2 三铁律（见 §2）；pane 输出退化为辅助。
-- **环节→命令映射（D10，唯一权威）**：命令名即语义（=标记名）——`coherd feedback` 注入 `[<role>|feedback]:` 标记（收方据标记需回执）、`coherd notify` 注入 `[<role>|notify]:` 标记（单向不回）；两者均写 session `events.log` 精简审计（`type` 字段标识类型，`body` 字段记原始正文，**无后台待回执登记/判定**；无 session 目录的冷启动回退全局 `events.log` 兜底）。环节映射表是唯一权威（coordinator 分派 / 讨论 / exec→rev 交审 / rev revise 退回 / coordinator→reviewer spec/plan 预审抛审 / 预审 revise 退回 coordinator 修订 / **executor 规约漂移回流** / **orchestrator 开票/推进（期待回执的交接）** = `feedback`；approve 回流 coordinator（单收件人；含可执行 nit 才另发 executor）/ **revise 回流 coordinator**（与退回 executor 的 feedback 同发）/ spec/plan 预审 approve 回流放行 / 改完重交 / 开工 ack / **facilitator 开票回执 / 开工 ack** / **orchestrator 向用户汇报 / 逐次授权请求** / standby 握手 / **环境、依赖、门禁定义类阻塞上报** / 纯通知 = `notify`）。**阻塞归属（本处是归属判定唯一权威）**：环境/依赖/门禁定义类阻塞、缺外部事实/生僻 API 的检索求助（授权形态见 §3 `允许检索:<主题>`）→ `notify`（无需回执）；规格假设失效的漂移 → `feedback` 回流（需回执）。按上述归属分流，不得混用，不得把检索求助当漂移。一句话：任务交互看映射表定 feedback/notify，命令名即标记名，接收方据标记判断是否回执——无人值守兜底靠"沉默即故障"人工察觉。
+- **环节→命令映射（D10，唯一权威）**：命令名即语义（=标记名）——`coherd feedback` 注入 `[<role>|feedback]:` 标记（收方据标记需回执）、`coherd notify` 注入 `[<role>|notify]:` 标记（单向不回）；两者均写 session `events.log` 精简审计（`type` 字段标识类型，`body` 字段记原始正文，**无后台待回执登记/判定**；无 session 目录的冷启动回退全局 `events.log` 兜底）。环节映射表是唯一权威（coordinator 分派 / 讨论 / exec→rev 交审 / rev revise 退回 / coordinator→reviewer spec/plan 预审抛审 / 预审 revise 退回 coordinator 修订 / **executor 规约漂移回流** / **orchestrator 开票/推进（期待回执的交接）** = `feedback`；approve 回流 coordinator（单收件人；含可执行 nit 才另发 executor）/ **revise 回流 coordinator**（与退回 executor 的 feedback 同发）/ spec/plan 预审 approve 回流放行 / 改完重交 / 开工 ack / **facilitator 开票回执 / 开工 ack** / **facilitator 队列变更通知 orchestrator（附用户原话）** / **orchestrator 向用户汇报 / 逐次授权请求** / standby 握手 / **环境、依赖、门禁定义类阻塞上报** / 纯通知 = `notify`）。**阻塞归属（本处是归属判定唯一权威）**：环境/依赖/门禁定义类阻塞、缺外部事实/生僻 API 的检索求助（授权形态见 §3 `允许检索:<主题>`）→ `notify`（无需回执）；规格假设失效的漂移 → `feedback` 回流（需回执）。按上述归属分流，不得混用，不得把检索求助当漂移。一句话：任务交互看映射表定 feedback/notify，命令名即标记名，接收方据标记判断是否回执——无人值守兜底靠"沉默即故障"人工察觉。
 - **批处理纪律（降唤醒次数）**：每条消息 = 一次 `herdr agent prompt` = 对端一次完整 agent turn（重载 system prompt + 契约）。故一次唤醒尽量只装一件事：
   1. **一批票据 = 一条分派消息**：分项列出（每票一行：任务名 + tracker 路径 + objective 一句），**禁止逐票分条发**。一条分派消息只发给一个执行者；同一执行者多票合并，不同执行者分别发。
   2. **批量审**：reviewer 在同一轮唤醒里收到 ≥2 票交审 → **一次审完、一条消息汇总逐票结论**（每票一行 `approve:` / `revise:`），禁止逐票各发一条。
@@ -242,7 +242,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 - **① 通信精简**：结论结构化——`approve: <理由要点>` / `revise: <问题清单逐条>`；agent 间消息用要点式，避免叙述铺陈。executor 交审消息**正文 ≤ 400 字**（不含 DoD 逐条勾选清单——每条一行 `✓/✗` 不展开）。必含：`交审 <任务名>` + DoD 逐条 ✓/✗ + 产物绝对路径 + `git diff` 范围 + 关键取舍**一句**。超出 400 字的内容**必须落文件**，消息只送路径指针。**合并 N 票时按票计：每票 ≤400 字，合并消息总上限 = 400 × N**（DoD 勾选清单同样不计入）；reviewer 批量审汇总消息同理：每票一行，按票计。
 - **② 输入端控制**（token 大头）：消息引用路径不贴大文件正文；交审附 `git diff` 范围，reviewer 只读变更行；长任务串轮换 session，防上下文膨胀。**文件交互降 token**：结论/产物落文件，feedback/notify 只送路径指针，peer 按需读，避免整段折入消息。
-- **②b 会话治理交接点（L1 进程内自治理为主 + L2 外部兜底）**：分层——L0 输入端预防；**L1 进程内自治理为主路径**：支持扩展的运行时里，coherd 角色进程（含协调者自身）在安全边界（回合最终空闲 / 工具链收束后的回合边界 / 任务边界）按阈值自动压缩自己并主动重读契约；边界门只含进程自身安全边界（回合最终空闲 / 工具链收束后的回合边界 / 任务边界；进行中回合 / 工具链中段 / 有排队续跑不压），**L1 不读全局任务记录**；对端所在 workspace（由对端名派生）最新会话目录任务进度无 pending/active 仅是 L2 兜底命令层判据，不阻断 L1（协调者长任务空闲等待期间仍可自压）；卡住（连续多回合无成功工具动作/无新增事实）不压，改为上报阻塞；压后只用**新读数**判回顶，连续回顶/压缩失败即熔断并一次性通知用户（只发用户、不广播 peer、不发 standby）；**L2 外部兜底**：`coherd compact <peer>` 手动压缩（用户手动 / 无扩展能力的运行时 / 应急），命令层强制空闲判据（对端所在 workspace（由对端名派生）最新会话目录任务进度无 pending/active，或用户显式 `--force`）与同 peer 冷却记录，不接受用状态读数轮询等空闲；**读数滞后**：上下文占用读数取自上次请求，不得据此验证「刚压完降没降」；**orchestrator 不执行治理**（其进程内自动治理属运行时机制，见 `orchestrator.md` 与 `docs/governance.md`）；治理口径成文：orchestrator 的推进消息**尾部附一行上下文占用观察** + 本地记录，**不执行任何压缩/治理动作**，该读数只用于观察提醒、**不得用于活性判定**。数值/配置/卡住判据/路径/启停/退化与双重重载冗余说明见 `docs/governance.md`（定义处），本条不复制数值。
+- **②b 会话治理交接点（L1 进程内自治理为主 + L2 外部兜底）**：分层——L0 输入端预防；**L1 进程内自治理为主路径**：支持扩展的运行时里，coherd 角色进程（含协调者自身）在安全边界（回合最终空闲 / 工具链收束后的回合边界 / 任务边界）按阈值自动压缩自己并主动重读契约；边界门只含进程自身安全边界（回合最终空闲 / 工具链收束后的回合边界 / 任务边界；进行中回合 / 工具链中段 / 有排队续跑不压），**L1 不读全局任务记录**；对端所在 workspace（由对端名派生）最新会话目录任务进度无 pending/active 仅是 L2 兜底命令层判据，不阻断 L1（协调者长任务空闲等待期间仍可自压）；卡住（连续多回合无成功工具动作/无新增事实）不压，改为上报阻塞；压后只用**新读数**判回顶，连续回顶/压缩失败即熔断并一次性通知用户（只发用户、不广播 peer、不发 standby）；**L2 外部兜底**：`coherd compact <peer>` 手动压缩（用户手动 / 无扩展能力的运行时 / 应急），命令层强制空闲判据（对端所在 workspace（由对端名派生）最新会话目录任务进度无 pending/active，或用户显式 `--force`）与同 peer 冷却记录，不接受用状态读数轮询等空闲；**读数滞后**：上下文占用读数取自上次请求，不得据此验证「刚压完降没降」；**orchestrator 不执行治理**（其进程内自动治理属运行时机制，见 `orchestrator.md` 与 `docs/governance.md`）；治理口径成文：orchestrator 的推进消息**尾部附一行上下文占用观察** + 本地记录，**不执行任何压缩/治理动作**，该读数只用于观察提醒、**不得用于活性判定**。该尾部观察行为开票限权的**唯一豁免项**（仍禁 DoD/边界/白名单/4 字段/「分派」二字）。数值/配置/卡住判据/路径/启停/退化与双重重载冗余说明见 `docs/governance.md`（定义处），本条不复制数值。
 
   交接点评估（L2 兜底的手动判据）：长链任务在每个**闭环交付边界**（由你判定，例如 PR 已合并、决策已归档、批次交付完成）评估是否需治理 peer 上下文。判据三条**同时满足**才做：① 本回合累积已长（自身上下文明显膨胀；对端读数看 `coherd status` 的 `context_pct`）② 接下来任务与刚完成的**无状态依赖** ③ 对端当前无在途任务。不确定即跳过。
 
@@ -254,7 +254,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 ## 10. 事实源与同步（契约文档自身的治理）
 
-- **唯一事实源**：repo `roles/*.md`（CONTRACT.md + coordinator/executor/reviewer/libero/watcher 升格后的 orchestrator.md + simple 侧 CONTRACT-simple/led/dev）为唯一事实源；`install.sh` 单向 repo → `~/.config/coherd/` 覆盖分发（旧副本存 `.bak.<ts>`）。
+- **唯一事实源**：repo `roles/*.md`（CONTRACT.md + coordinator/executor/reviewer/libero/watcher 升格后的 orchestrator.md + simple 侧 CONTRACT-simple/led/dev）为唯一事实源；`install.sh` 单向 repo → `~/.config/coherd/` 覆盖分发（旧副本覆盖式存 `.bak`，无时间戳，只留最新一份）。
 - **改写路径**：契约/角色文档改动一律先改 repo 源、再 `./install.sh` 同步；禁止只改 `~/.config` 副本。
 - **审查验收**：审查清单含「镜像一致校验」——diff `roles/` vs `~/.config/coherd/` 全部角色文档（含 `orchestrator.md`，旧 `watcher.md` 由 install.sh 移为 `watcher.md.bak` 清理、不留主文件）+ `templates/` 目录逐文件应为空。
 - **brief 不重述**：启动 brief（`bin/coherd` `_brief`）只引 CONTRACT §7 D10（唯一权威映射），不重述环节→命令归组。
@@ -282,6 +282,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 | 判不准 | — | 归入「仓库内路径」→ executor |
 | 用户指定 coordinator 改仓库文件 | 情形与上表同，执行方改由用户定 | coordinator 直接做：commit body 记一行 `用户直接指派：<用户原话>`；审查权归用户，不开 tracker、不入 §4、**不设反向复核**；目标文件在 executor active 任务内时先 `coherd notify` 停机再动手 |
 
+- **orchestrator 例外**：orchestrator 不适用 §12「任何槽位直接做」的运维动作授权——合并 PR 仅按 `orchestrator.md` 常设硬前置执行（仅平台侧合并语义，**不得本地推送/强制推送**）；**不执行 `coherd compact` 或任何上下文治理**；其余平台侧动作按 `orchestrator.md` 授权分级。
 - 只读 git 命令带 `GIT_OPTIONAL_LOCKS=0`（§5 锁争用）。
 - **一次性运维动作的界碑**：不产生工作区内容差异。产生了 diff 的动作（改文件、改配置）不属于本类，回到上表按路径归属判。
 - **用户明确指派时不构成角色分离违例**：coordinator 直改仓库文件由用户担审查，但**不产生 executor/reviewer → coordinator 的反向复核链**（防止循环与角色颠倒）；目标文件若在 executor 的 active 任务内，须先停机（`coherd notify` 让其丢弃当前改动）再动手，**不得并发改同一文件**。

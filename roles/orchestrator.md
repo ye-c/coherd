@@ -28,6 +28,7 @@
   3. 一句目标；
   4. 用户原话约束（如有）。
   禁止携带 DoD、边界、白名单、实现路径或任何 4 字段；正文**禁用「分派」二字**。
+  **唯一豁免**：治理口径要求的**尾部一行上下文占用观察（`context_pct`）**允许附加（不携 DoD/边界/白名单/4 字段）。
 - **不得指定票内 executor 实例**：N≥2 的票内 executor 分配归 coordinator。
 - **队列写入入口唯一**：用户直接向 coordinator/led 下指令改变队列（新票 / 插队 / 取消）时，该 facilitator **不得自改队列**，须通知 orchestrator（附用户原话）由 orchestrator 落盘排队。
 - **票闭环唯一信号源**：orchestrator 在其巡检 tick 读取任务进度列表判断；**禁止协调者交付后向 orchestrator 补发完工消息**。
@@ -67,6 +68,9 @@
 - 公开建 issue；
 - 修改 issue 标题 / 正文 / 标签；
 - 任何黑名单路径类动作。
+
+### 开票限权豁免
+- 开票/推进正文限权（4 项）的**唯一豁免**：治理口径要求的**尾部一行上下文占用观察（`context_pct`）**允许附加；仍禁止 DoD、边界、白名单、实现路径、任何 4 字段与「分派」二字。
 
 ### 常设动作审计
 
@@ -110,6 +114,7 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 | --- | --- | --- |
 | orchestrator → facilitator 开票 / 推进 | `coherd feedback` | 期待回执的交接 |
 | facilitator → orchestrator 开票回执 / 开工 ack | `coherd notify` | 单向 |
+| facilitator → orchestrator 队列变更通知（附用户原话） | `coherd notify` | 单向（orchestrator 落盘排队；未加载/失败则 facilitator 上报用户） |
 | orchestrator 向用户汇报 / 逐次授权请求 | `coherd notify` | 单向（只对用户） |
 
 ## watch-list
@@ -145,6 +150,7 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 - **关系 `relations[]`**：每条边含 `from` / `to` / `kind` / `source` / `last_verified_at`；`kind` 仅 `depends_on`（`from` 阻塞于 `to`）与 `implements`（`pr → issue`），不引入 `related` / `contains` 等泛关系。边去重按 `(from, to, kind)`。
 - **边证据形态**：只记录有出处的关系——issue/PR 正文或评论的 `depends on #N` / `blocked by #N`、平台 blocked-by 关系、明确前置描述；不确定即省略，不凭推测补边。
 - **边生命周期**：逐 tick 核验 Active / Waiting 条目及其边；来源失效即删；幽灵端点边按同一陈旧 / 移除窗口老化删除，不无限累积；Done 相关边随条目淘汰删除（数值沿用下方「滚动窗口、陈旧清理」定义处，不另立数值）。
+- **查看页范围（如实）**：`coherd watch-list open` 生成的只读页面**当前只展示 `items` / `relations`，不展示 `queue` / `actions`**（校验会读全量 v2 结构；`queue`/`actions` 供 orchestrator 与校验消费，不上查看页）。
 - **只读查看页**：`coherd watch-list open` 只读消费该数据生成单文件静态页面（orchestrator 不写页面）；页面内联行与关系表为事实真值，图**按 ref 划分节点**（同一 item 内不同 ref 之间的边照常成图，不因聚合退化为自环），未参与边的 ref 不上图，幽灵节点虚线、环断边但不隐藏事实。
 
 #### `queue[]`（队列项）
@@ -175,13 +181,13 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 | `close` | 仅基础字段 | `sha` / `verdict_path` / `ci_run` 可空串 |
 | `rerun` | `sha` + `ci_run` | `verdict_path` 可空串 |
 
-- `sha` 非空时须为 **7–40 位十六进制**。
+- `sha` 非空时须为 **7–40 位十六进制**；**SHA 比较按小写归一（大小写不敏感）口径**。
 - `actions[]` 滚动保留 **72 小时 ∩ ≤20 条**；常设动作审计落此，**不得只写会话事件日志或备注**。
 
 #### 校验与一次性迁移
 
-- **校验命令**：`coherd watch-list check --file <候选路径>` 对候选文件强制 **v2** 结构（顶层必填字段、`queue[]` 与 `actions[]` 的枚举/必填/不变量/条件必填）。
-- **旧数据一次性迁移（语义操作，无自动脚本）**：候选 v2 文件 → 校验通过 → **原子替换**落盘 → 旧文件**改名 `.bak` 留底**；校验失败**不落新文件**，规范数据文件保持原样。
+- **校验命令**：`coherd watch-list check --file <候选路径>` 对候选文件强制 **v2 结构不变量**（顶层必填字段、`queue[]` 与 `actions[]` 的枚举/必填/条件必填/同 ws ≤1 active/blocked 非空 note/ref 语法/sha 格式）；**滚动窗口与条数上限（72 小时 ∩ ≤20 条）不在 CLI 校验内**，由 tick / 人工维护。
+- **旧数据一次性迁移（语义操作，无自动脚本）**：**旧文件必须先改名 `.bak` 留底（备份先行）** → 候选 v2 文件经校验通过 → **原子替换**落盘；校验失败**不落新文件**，旧文件保持（可从 `.bak` 还原），规范数据文件保持原样。
 - **不做 v1 双读**；缺字段 / 版本不符明确报错。迁移后查看命令只读新数据，**无并存双读**；失败**不回退旧缓存**。
 - 旧 markdown→JSON 时代的一次性迁移流程**已废弃**（不再是有效迁移定义，本文件只以上述 v2 迁移为准）。
 

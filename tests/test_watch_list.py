@@ -324,6 +324,8 @@ class LoadTest(HomeMixin, unittest.TestCase):
         self.assertIn("schema_version", str(ctx.exception))
         self.assertIn("需 2", str(ctx.exception))
         self.assertIn("不做 v1 双读", str(ctx.exception))
+        # M1: v1 报错加迁移指路
+        self.assertIn("orchestrator.md", str(ctx.exception))
 
     def test_missing_field_has_clear_error(self):
         data = sample_data()
@@ -808,6 +810,7 @@ class CliTest(HomeMixin, unittest.TestCase):
         result = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(bad)])
         self.assertNotEqual(0, result.exit_code)
         self.assertIn("schema_version", result.output)
+        self.assertIn("orchestrator.md", result.output)
         self.assertNotIn("Traceback", result.output)
         self.assertEqual(before, (canonical.read_bytes(), old_md.read_bytes(), bad.read_bytes()))
 
@@ -834,6 +837,7 @@ class CliTest(HomeMixin, unittest.TestCase):
         result = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(candidate)])
         self.assertNotEqual(0, result.exit_code)
         self.assertIn("schema_version", result.output)
+        self.assertIn("orchestrator.md", result.output)
         self.assertNotIn("Traceback", result.output)
 
     def test_check_slug_and_file_are_mutually_exclusive(self):

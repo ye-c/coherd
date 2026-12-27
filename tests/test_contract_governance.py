@@ -6,6 +6,9 @@
     PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests -q
 """
 
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -462,6 +465,91 @@ class Issue39FixesTest(unittest.TestCase):
 
     def test_cli_precheck_message_present(self):
         self.assertIn("无法取得或读取对端 pi 会话记录文件", self.cli)
+
+
+class InstallScriptBehaviorTest(unittest.TestCase):
+    """票C / W2: 临时 HOME + stub herdr/jq/uv 实跑 install.sh，验证清理/镜像/幂等/v1 警告。"""
+
+    def _run(self, home: Path):
+        stub = home / "stub"
+        stub.mkdir(exist_ok=True)
+        for name in ("herdr", "jq", "uv"):
+            exe = stub / name
+            exe.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            exe.chmod(0o755)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("COHERD_CONFIG_HOME", "PI_CODING_AGENT_DIR")
+        }
+        env["HOME"] = str(home)
+        env["PI_CODING_AGENT_DIR"] = str(home / "pi")
+        env["PATH"] = f"{stub}:{os.environ.get('PATH', '')}"
+        return subprocess.run(
+            ["bash", str(REPO / "install.sh")],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+        )
+
+    def _seed(self, home: Path) -> Path:
+        cfg = home / ".config" / "coherd"
+        cfg.mkdir(parents=True)
+        (cfg / "watcher.md").write_text("old watcher doc\n", encoding="utf-8")
+        (cfg / "CONTRACT.md").write_text("old contract\n", encoding="utf-8")
+        wl1 = cfg / "watch" / "owner__repo"
+        wl1.mkdir(parents=True)
+        (wl1 / "watch-list.json").write_text('{"schema_version": 1}\n', encoding="utf-8")
+        wl2 = cfg / "watch" / "other__repo"
+        wl2.mkdir(parents=True)
+        (wl2 / "watch-list.json").write_text('{"schema_version": 2}\n', encoding="utf-8")
+        return cfg
+
+    def test_install_cleans_legacy_mirrors_and_warns_v1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = self._seed(home)
+            res = self._run(home)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            # 旧 watcher.md 主文件清理, 内容留底 .bak
+            self.assertFalse((cfg / "watcher.md").exists())
+            self.assertEqual(
+                "old watcher doc\n", (cfg / "watcher.md.bak").read_text(encoding="utf-8")
+            )
+            # v1 数据打印迁移警告(只警告不改数据), v2 数据不警告
+            out = res.stdout + res.stderr
+            self.assertIn("owner__repo/watch-list.json", out)
+            self.assertIn("schema_version 1", out)
+            self.assertNotIn("other__repo/watch-list.json", out)
+            self.assertEqual(
+                '{"schema_version": 1}\n',
+                (cfg / "watch" / "owner__repo" / "watch-list.json").read_text(encoding="utf-8"),
+            )
+            # 镜像一致: roles/*.md 与安装副本逐文件相同
+            for f in sorted(ROLES.glob("*.md")):
+                self.assertEqual(
+                    f.read_text(encoding="utf-8"),
+                    (cfg / f.name).read_text(encoding="utf-8"),
+                    f.name,
+                )
+            # 幂等: 二次运行成功, .bak 不堆叠, 镜像仍一致
+            res2 = self._run(home)
+            self.assertEqual(0, res2.returncode, res2.stdout + res2.stderr)
+            self.assertFalse((cfg / "watcher.md").exists())
+            self.assertEqual(
+                ["watcher.md.bak"],
+                sorted(p.name for p in cfg.glob("watcher.md*")),
+            )
+            self.assertEqual(
+                "old watcher doc\n", (cfg / "watcher.md.bak").read_text(encoding="utf-8")
+            )
+            for f in sorted(ROLES.glob("*.md")):
+                self.assertEqual(
+                    f.read_text(encoding="utf-8"),
+                    (cfg / f.name).read_text(encoding="utf-8"),
+                    f.name,
+                )
 
 if __name__ == "__main__":
     unittest.main()

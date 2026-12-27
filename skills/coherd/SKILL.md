@@ -52,6 +52,7 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
   3. 非 herdr 环境(HERDR_ENV 未设)则跳过 rename
 - libero 分支详见 ~/.config/coherd/libero.md(辅助角色); standalone/cluster 同样按有无 peer 参数区分; cluster 模式的 libero rename 走下方步骤 0, standalone 走本节 1-3。
 - **orchestrator 加载须知(对齐 ~/.config/coherd/orchestrator.md 静默上线)**: 仅角色名加载, **不接 peer 参数**(带 peer 参数报错停止); 读 ~/.config/coherd/CONTRACT.md + ~/.config/coherd/orchestrator.md; 不要求 HERDR_ENV:
+  0. **并存检测（不并存双写者）**: HERDR_ENV=1 时先查 `<label>-watcher`（旧 watcher agent，如 `herdr agent list` / 当前 agent 名单命中）→ **若存在即报错停止加载**，要求先下线旧 watcher（不并存双写者）；不许与旧名 agent 同时在线。
   1. HERDR_ENV=1 时静默上线 `herdr agent rename "$HERDR_PANE_ID" "<label>-orchestrator"`, label 取本 pane workspace 短号小写(如 HERDR_WORKSPACE_ID=wB → wb-orchestrator; 对齐 bin/coherd 的 `${WS_SLUG}-<role>` 命名); **不发上线消息、无 standby 握手**。
   2. 报 agent_name_taken → 报错停止加载, 不顶替(不定义多实例 orchestrator)。
   3. 非 herdr 环境(HERDR_ENV 未设)跳过 rename。

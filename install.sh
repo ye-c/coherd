@@ -74,6 +74,14 @@ if [ -e "$CFG_DIR/watcher.md" ]; then
   info "已清理旧角色文档 $CFG_DIR/watcher.md → watcher.md.bak"
 fi
 unset _rd _install_doc ROLE_DOCS
+# 检测现网 watch-list v1 数据: 新 CLI 强制 v2 (不做 v1 双读) — 只打印迁移警告, 不自动改数据
+for _wl in "$CFG_DIR"/watch/*/watch-list.json; do
+  [ -f "$_wl" ] || continue
+  if grep -Eq '"schema_version"[[:space:]]*:[[:space:]]*1([^0-9]|$)' "$_wl"; then
+    info "警告: $_wl 仍为 schema_version 1 — 新 CLI 强制 v2 (不做 v1 双读); 按 roles/orchestrator.md「校验与一次性迁移」节: 先备份 .bak → 候选校验 → 原子替换"
+  fi
+done
+unset _wl
 
 # ── 安装工件模板 (roles/templates/ → $CFG_DIR/templates/) ──
 #   整目录替换: 先清旧 .bak → 现目录 mv 为 .bak（移走后目标不存在, cp -R 才不会嵌一层）→ cp -R 源目录

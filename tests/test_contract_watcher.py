@@ -7,8 +7,12 @@
 """
 
 import ast
+import shutil
+import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
 
 from coherd import push as P
 
@@ -697,60 +701,122 @@ class OrchestratorAliasLoaderTest(unittest.TestCase):
         self.assertEqual(parse_agent_name("w9-watcher", "w9").role, "watcher")
 
 
-class ConstraintReverseInjectionTest(unittest.TestCase):
-    """AC11: 新约束有断言；删除/篡改关键约束的夹具会失败（反向注入）。"""
 
-    @staticmethod
-    def _opening_limit_ok(text: str) -> bool:
-        return "禁用「分派」二字" in text and "禁止携带 DoD、边界、白名单、实现路径或任何 4 字段" in text
+class OrchestratorCrossReviewFixesTest(unittest.TestCase):
+    """票C（PR #42 libero 交叉复审）契约补漏守卫。"""
 
-    @staticmethod
-    def _merge_precondition_ok(text: str) -> bool:
-        return all(k in text for k in ("同一提交", "不算独立结论", "黑名单路径", "判不准即逐次"))
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+        self.contract = _read("CONTRACT.md")
 
-    @staticmethod
-    def _queue_invariant_ok(text: str) -> bool:
-        return "同一 `ws` 同时至多 1 个 `active`" in text and "`blocked` 必须带非空 `note`" in text
+    def test_verdict_head_sha_required(self):
+        doc = _read("reviewer.md")
+        for anchor in ("结论文件必填被审 head SHA", "可选一行 DoD 摘要", "三方核对的事实源"):
+            self.assertIn(anchor, doc)
 
-    @staticmethod
-    def _boundary_ok(text: str) -> bool:
-        return "不写 spec/plan" in text and "不产出/不修改审查结论" in text
+    def test_opening_limit_governance_exemption(self):
+        for anchor in ("唯一豁免", "上下文占用观察", "context_pct"):
+            self.assertIn(anchor, self.doc)
+        self.assertIn("唯一豁免项", self.contract)
 
-    @staticmethod
-    def _alias_ok(skill: str) -> bool:
-        return all(k in skill for k in ("orchestrator", "兼容别名", "弃用提示", "同一份"))
+    def test_s12_orchestrator_exception(self):
+        sec12 = _section(self.contract, "## 12. ")
+        self.assertIn("orchestrator 例外", sec12)
+        self.assertIn("不得本地推送", sec12)
+        self.assertIn("不执行 `coherd compact`", sec12)
 
-    def test_opening_limit_guard_detects_removal(self):
-        doc = _read("orchestrator.md")
-        self.assertTrue(self._opening_limit_ok(doc))
-        self.assertFalse(self._opening_limit_ok(doc.replace("禁用「分派」二字", "")))
+    def test_missing_orchestrator_degradation_path(self):
+        for name in ("CONTRACT.md", "CONTRACT-simple.md", "coordinator.md", "led.md"):
+            doc = _read(name)
+            self.assertIn("降级路径", doc, name)
+            self.assertIn("上报用户", doc, name)
+            self.assertIn("用户直接管理队列", doc, name)
 
-    def test_merge_precondition_guard_detects_removal(self):
-        doc = _read("orchestrator.md")
-        self.assertTrue(self._merge_precondition_ok(doc))
-        self.assertFalse(self._merge_precondition_ok(doc.replace("不算独立结论", "")))
-        self.assertFalse(self._merge_precondition_ok(doc.replace("黑名单路径", "")))
+    def test_d10_queue_change_notification_row(self):
+        sec7 = _section(self.contract, "## 7. ")
+        self.assertIn("facilitator 队列变更通知 orchestrator", sec7)
+        simple = _read("CONTRACT-simple.md")
+        self.assertIn("队列变更通知 orchestrator", simple)
+        self.assertIn("facilitator → orchestrator 队列变更通知", self.doc)
 
-    def test_queue_invariant_guard_detects_removal(self):
-        doc = _read("orchestrator.md")
-        self.assertTrue(self._queue_invariant_ok(doc))
-        self.assertFalse(self._queue_invariant_ok(doc.replace("`blocked` 必须带非空 `note`", "")))
+    def test_check_scope_is_structural_only(self):
+        for anchor in ("v2 结构不变量", "不在 CLI 校验内", "滚动窗口"):
+            self.assertIn(anchor, self.doc)
 
-    def test_boundary_guard_detects_removal(self):
-        doc = _read("orchestrator.md")
-        self.assertTrue(self._boundary_ok(doc))
-        self.assertFalse(self._boundary_ok(doc.replace("不写 spec/plan", "")))
+    def test_view_page_scope_explicit(self):
+        self.assertIn("不展示 `queue` / `actions`", self.doc)
 
-    def test_alias_guard_detects_removal(self):
+    def test_sha_case_insensitive_rule(self):
+        self.assertIn("SHA 比较按小写归一（大小写不敏感）口径", self.doc)
+
+    def test_s0_and_s10_wording_fixes(self):
+        self.assertIn("| 分派 (dispatch) | facilitator（coordinator / led）→ executor/dev", self.contract)
+        self.assertNotIn(".bak.<ts>", self.contract)
+        self.assertIn("覆盖式存 `.bak`，无时间戳", self.contract)
+
+    def test_skill_blocks_legacy_watcher_coexistence(self):
         skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
-        self.assertTrue(self._alias_ok(skill))
-        self.assertFalse(self._alias_ok(skill.replace("弃用提示", "")))
+        for anchor in ("并存检测", "<label>-watcher", "先下线旧 watcher", "不并存双写者"):
+            self.assertIn(anchor, skill)
 
-    def test_governance_guard_detects_removal(self):
-        contract = _read("CONTRACT.md")
-        self.assertIn("尾部附一行上下文占用观察", contract)
-        self.assertNotIn("尾部附一行上下文占用观察", contract.replace("尾部附一行上下文占用观察", ""))
+    def test_migration_backup_precedes_atomic_replace(self):
+        sec = self.doc.split("校验与一次性迁移", 1)[1]
+        self.assertLess(sec.index("改名 `.bak` 留底"), sec.index("原子替换"))
 
+
+class RealReverseInjectionTest(unittest.TestCase):
+    """AC11 / D1: 真实反向注入——副本 roles 目录删关键约束后，跑真实守卫测试断言失败。"""
+
+    def _mutated_root(self, rel_path: str, needle: str) -> Path:
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        shutil.copytree(ROLES, root / "roles")
+        shutil.copytree(REPO / "skills", root / "skills")
+        for name in ("install.sh", "README.md"):
+            shutil.copy2(REPO / name, root / name)
+        target = root / rel_path
+        text = target.read_text(encoding="utf-8")
+        self.assertIn(needle, text)
+        target.write_text(text.replace(needle, ""), encoding="utf-8")
+        return root
+
+    def _guard_must_fail(self, root: Path, test_cls: type, method: str) -> None:
+        mod = sys.modules[__name__]
+        with (
+            mock.patch.object(mod, "REPO", root),
+            mock.patch.object(mod, "ROLES", root / "roles"),
+        ):
+            case = test_cls(method)
+            case.setUp()
+            with self.assertRaises(AssertionError):
+                getattr(case, method)()
+
+    def test_removing_opening_limit_fails_real_guard(self):
+        root = self._mutated_root("roles/orchestrator.md", "禁用「分派」二字")
+        self._guard_must_fail(root, OrchestratorAuthorityTest, "test_opening_message_is_limited")
+
+    def test_removing_merge_precondition_fails_real_guard(self):
+        root = self._mutated_root("roles/orchestrator.md", "不算独立结论")
+        self._guard_must_fail(root, OrchestratorAuthorizationTierTest, "test_merge_hard_preconditions")
+
+    def test_removing_queue_invariant_fails_real_guard(self):
+        root = self._mutated_root("roles/orchestrator.md", "`blocked` 必须带非空 `note`")
+        self._guard_must_fail(root, QueueDataContractV2Test, "test_queue_invariants")
+
+    def test_removing_boundary_clause_fails_real_guard(self):
+        root = self._mutated_root("roles/orchestrator.md", "不写 spec/plan")
+        self._guard_must_fail(root, OrchestratorBoundaryGovernanceTest, "test_boundary_list")
+
+    def test_removing_alias_deprecation_fails_real_guard(self):
+        root = self._mutated_root("skills/coherd/SKILL.md", "弃用提示")
+        self._guard_must_fail(root, OrchestratorAliasLoaderTest, "test_skill_role_alias_and_deprecation")
+
+    def test_removing_governance_observation_fails_real_guard(self):
+        root = self._mutated_root("roles/CONTRACT.md", "尾部附一行上下文占用观察")
+        self._guard_must_fail(
+            root, OrchestratorBoundaryGovernanceTest, "test_governance_observation_only"
+        )
 
 class MainGuardPlacementTest(unittest.TestCase):
     """issue #40: 守护测试 main 块必须在文件末尾（全部测试类之后），否则直跑漏收集新类。"""

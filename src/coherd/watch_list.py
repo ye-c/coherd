@@ -293,7 +293,8 @@ def load_watch_list(path: Path) -> dict:
     version = data.get("schema_version")
     if isinstance(version, bool) or version != 2:
         raise WatchListError(
-            f"schema_version 不符（需 2，不做 v1 双读）: {p} (got {version!r})"
+            f"schema_version 不符（需 2，不做 v1 双读；v1 迁移步骤见 "
+            f"roles/orchestrator.md「校验与一次性迁移」节）: {p} (got {version!r})"
         )
     for key, expected in (
         ("meta", dict),

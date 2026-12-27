@@ -40,6 +40,8 @@ coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活
 cp bin/coherd ~/.local/bin/                 # 或 /usr/local/bin，确保在 PATH
 mkdir -p ~/.config/coherd
 cp roles/CONTRACT.md roles/coordinator.md roles/executor.md roles/reviewer.md roles/libero.md roles/orchestrator.md ~/.config/coherd/
+# 手动安装升级时清掉旧名副本（不留主文件，避免旧 watcher.md 与新文档并存）：
+rm -f ~/.config/coherd/watcher.md   # 或移为 ~/.config/coherd/watcher.md.bak 留底
 cp roles/CONTRACT-simple.md roles/led.md roles/dev.md ~/.config/coherd/   # 双角色简易模式 (-s)
 mkdir -p ~/.config/coherd/templates                                     # spec/plan 骨架
 cp -R roles/templates/. ~/.config/coherd/templates/                     # 同 spec/plan 骨架
