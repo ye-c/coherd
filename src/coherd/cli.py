@@ -18,6 +18,7 @@ import typer
 from . import compact as _compact
 from . import context as _context
 from . import diff as _diff
+from . import doctor as _doctor
 from . import push as _push
 from . import tracker as T
 from . import watch_list as W
@@ -476,6 +477,66 @@ def status_cmd() -> None:
     typer.echo(
         "coherd: 警告: 该命令不可用于轮询，违反契约（进度查询请用 coherd task list）",
         err=True,
+    )
+
+
+@app.command(name="doctor")
+def doctor_cmd(
+    ws: str = typer.Option(
+        None, "--ws", help="ws 短号（缺省取 HERDR_WORKSPACE_ID 小写）"
+    ),
+) -> None:
+    """按需只读健康检查：各槽位最近活动（>120 分钟标 stale）+ blocked 槽位 + 局限性注记。
+
+    只读当前 ws 最新会话审计日志与 herdr agent list 快照；不写文件、不发消息、
+    不起后台进程。数据缺失分块降级、退出码 0（ws 派生不到时非零报错）。
+    仅供人工排查，不构成 agent 侧活性判定授权（CONTRACT §7）。
+    """
+    resolved = ws or _push.ws_from_env()
+    if not resolved:
+        _fatal("无法派生 ws：未提供 --ws 且 HERDR_WORKSPACE_ID 未设置")
+        return
+    notes: list[str] = []
+    event_lines: list[str] = []
+    try:
+        session = T.glob_session_dir(resolved)
+    except ValueError as e:
+        _fatal(str(e))
+        return
+    if session is None:
+        notes.append(f"降级: 无会话目录（ws={resolved}），槽位活动无审计日志可读")
+    else:
+        log = session / "events.log"
+        try:
+            event_lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            notes.append(f"降级: 会话目录无审计日志（{log}）")
+    agents: list[dict] = []
+    agents_available = False
+    try:
+        out = subprocess.run(
+            ["herdr", "agent", "list"], capture_output=True, text=True, timeout=10
+        )
+        if out.returncode == 0:
+            data = json.loads(out.stdout or "{}")
+            rows = (data.get("result") or {}).get("agents") or []
+            agents = [a for a in rows if isinstance(a, dict)]
+            agents_available = True
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    if not agents_available:
+        notes.append(
+            "降级: 状态快照不可用（herdr agent list 失败/超时），blocked 部分不可知"
+        )
+    typer.echo(
+        _doctor.render_report(
+            ws=resolved,
+            agents=agents,
+            event_lines=event_lines,
+            now=datetime.now(timezone.utc),
+            notes=notes,
+            agents_available=agents_available,
+        )
     )
 
 

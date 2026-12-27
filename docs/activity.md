@@ -59,6 +59,30 @@ jq -r '.type' "$SESSION/events.log" | sort | uniq -c
 健康 session 的每票往返应为 **4 条**（分派 feedback → 交审 feedback → approve/revise 回流 notify → 必要的开工 ack），
 见 `CONTRACT.md` §7 批处理纪律。显著高于此值 = 有冗余广播或重发，按契约查哪一环多发了。
 
+## 5. 一键健康检查：`coherd doctor`（按需只读）
+
+把上面 §2 / §3 的手工配方合成一条命令：只读当前 workspace 最新会话的 `events.log` 与
+`herdr agent list` 状态快照，输出各槽位最近活动时间（`>120` 分钟标 `stale`、无记录标 `unknown`）
+与 `blocked` 槽位，并固定附三条局限性注记。
+
+```bash
+coherd doctor              # 缺省取 HERDR_WORKSPACE_ID 小写 = 当前集群
+coherd doctor --ws w2p     # 指定单个 ws（与 `coherd task list --ws` 同约定）
+```
+
+输出含义：
+
+- `槽位最近活动`：取审计日志中该槽位作为发送方或接收方的最后一条记录时间，按 `(角色, 编号)` 匹配
+  （旧记录缺编号按 1）；距当前超过 120 分钟标 `stale`（阈值固定，无配置项）。
+- `blocked 槽位`：状态快照中 `agent_status == "blocked"` 的槽位名；无则输出 `(无 blocked)`。
+- `降级`：无会话目录 / 无审计日志 / 状态快照不可用 / 损坏日志行被跳过时给出说明，命令仍退出码 0。
+
+局限性（输出固定注明）：
+
+- 审计日志只有发送侧记录，不含送达结果（`accepted` 不落盘）；
+- 读数是快照，非实时；
+- **仅供人工按需排查，不构成 agent 侧活性判定授权**——活性判定归用户（`CONTRACT.md` §7），agent 的读取配额仍只有 `CONTRACT.md` §0 `pull` 条。
+
 ## 注意
 
 - `events.log` 只有**发送侧审计**，不含送达结果（`accepted` 也不落盘）。"日志里有" ≠ "对端消费了"——见 `push.send_prompt` 的 docstring。
