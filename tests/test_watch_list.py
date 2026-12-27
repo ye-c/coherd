@@ -925,6 +925,204 @@ class NotesWarnTest(HomeMixin, unittest.TestCase):
 
 
 
+class LoadSummaryTest(HomeMixin, unittest.TestCase):
+    """FR7 / AC17-AC20: 启动只读摘要（四状态 + 摘要字段 + 零写盘 + 真 IO 异常抛出）。"""
+
+    def _summary(self, path: Path, hostname: str = "devbox"):
+        return W.load_summary(path, hostname=hostname)
+
+    def test_ok_status_and_summary_fields(self):
+        path = write_json(self.home / "watch-list.json", sample_data())
+        r = self._summary(path, hostname="devbox")
+        self.assertEqual("ok", r["status"])
+        self.assertEqual(3, r["queue_count"])
+        self.assertEqual("issue:301", r["next_ref"])
+        self.assertEqual("devbox", r["owner_machine"])
+        self.assertFalse(r["mirror"])
+        self.assertIsNone(r["notes_warn"])
+        self.assertIsNone(r["error"])
+        # queue 精简字段（不载 items/relations 全量）
+        self.assertEqual(3, len(r["queue"]))
+        self.assertNotIn("items", r)
+        self.assertNotIn("relations", r)
+        for item in r["queue"]:
+            self.assertTrue(set(item) <= set(W.LOAD_TRIM_FIELDS))
+
+    def test_mirror_true_when_hostname_differs(self):
+        path = write_json(self.home / "watch-list.json", sample_data())
+        r = self._summary(path, hostname="otherbox")
+        self.assertTrue(r["mirror"])
+        self.assertEqual("devbox", r["owner_machine"])
+
+    def test_next_ref_skips_done(self):
+        data = sample_data()
+        data["queue"][0]["state"] = "done"
+        data["queue"][1]["state"] = "queued"
+        path = write_json(self.home / "watch-list.json", data)
+        self.assertEqual("pr:329", self._summary(path)["next_ref"])
+
+    def test_missing_status(self):
+        r = self._summary(self.home / "absent.json")
+        self.assertEqual("missing", r["status"])
+        self.assertEqual(0, r["queue_count"])
+        self.assertIsNone(r["next_ref"])
+        self.assertIsNone(r["error"])
+
+    def test_v1_status(self):
+        path = write_json(self.home / "v1.json", v1_data())
+        r = self._summary(path)
+        self.assertEqual("v1", r["status"])
+        self.assertEqual(0, r["queue_count"])
+        self.assertIn("migrate", r["error"])
+        self.assertIn("v1", r["error"])
+
+    def test_invalid_bad_json_and_bad_v2(self):
+        bad = self.home / "bad.json"
+        bad.write_text("{broken", encoding="utf-8")
+        r = self._summary(bad)
+        self.assertEqual("invalid", r["status"])
+        self.assertIn("JSON 损坏", r["error"])
+        data = sample_data()
+        del data["meta"]["owner_machine"]
+        path = write_json(self.home / "no-owner.json", data)
+        r2 = self._summary(path)
+        self.assertEqual("invalid", r2["status"])
+        self.assertIn("owner_machine", r2["error"])
+
+    def test_notes_warn_in_summary(self):
+        data = sample_data()
+        data["meta"]["notes"] = "x" * 2049
+        path = write_json(self.home / "notes.json", data)
+        r = self._summary(path)
+        self.assertEqual("ok", r["status"])
+        self.assertIn("notes", r["notes_warn"])
+
+    def test_load_is_zero_write(self):
+        path = write_json(self.home / "watch-list.json", sample_data())
+        sib = path.with_name("watch-list.json.bak")
+        before = {str(q): q.read_bytes() for q in self.home.rglob("*") if q.is_file()}
+        self._summary(path)
+        self.assertEqual(before, {str(q): q.read_bytes() for q in self.home.rglob("*") if q.is_file()})
+        self.assertFalse(sib.exists())
+        self.assertFalse(W.cache_path("owner__repo").exists())
+
+    def test_real_io_error_propagates(self):
+        path = write_json(self.home / "watch-list.json", sample_data())
+        with mock.patch.object(Path, "read_text", side_effect=OSError("io boom")):
+            with self.assertRaises(OSError):
+                self._summary(path)
+
+
+class LoadSummaryCliTest(HomeMixin, unittest.TestCase):
+    """AC17 / AC20: watch-list load CLI（文本首 token status= / --json / --slug / exit 0 / check 不变）。"""
+
+    def setUp(self):
+        super().setUp()
+        self.runner = CliRunner()
+
+    def _invoke(self, *args: str):
+        return self.runner.invoke(C.app, ["watch-list", "load", *args])
+
+    def test_text_first_token_status_and_zero_write(self):
+        data = sample_data()
+        data["meta"]["owner_machine"] = W._local_hostname()
+        write_json(self.canonical(), data)
+        before = self.canonical().read_bytes()
+        res = self._invoke("--slug", "owner__repo")
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertTrue(res.output.split()[0] == "status=ok", res.output)
+        self.assertIn("queue_count=3", res.output)
+        self.assertIn("next_ref=issue:301", res.output)
+        self.assertIn("mirror=false", res.output)
+        self.assertIn("notes_warn=no", res.output)
+        self.assertEqual(before, self.canonical().read_bytes())
+        self.assertFalse(W.cache_path("owner__repo").exists())
+
+    def test_json_mode_structure(self):
+        data = sample_data()
+        data["meta"]["owner_machine"] = W._local_hostname()
+        write_json(self.canonical(), data)
+        res = self._invoke("--slug", "owner__repo", "--json")
+        self.assertEqual(0, res.exit_code, res.output)
+        import json as _json
+
+        obj = _json.loads(res.stdout.strip().splitlines()[0])
+        self.assertEqual("ok", obj["status"])
+        self.assertEqual(3, obj["queue_count"])
+        self.assertEqual("issue:301", obj["next_ref"])
+        self.assertFalse(obj["mirror"])
+        self.assertIsNone(obj["notes_warn"])
+        self.assertEqual(3, len(obj["queue"]))
+
+    def test_missing_exit_zero(self):
+        res = self._invoke("--slug", "owner__repo")
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertTrue(res.output.split()[0] == "status=missing", res.output)
+
+    def test_v1_exit_zero_with_migrate_hint(self):
+        write_json(self.canonical(), v1_data())
+        before = self.canonical().read_bytes()
+        res = self._invoke("--slug", "owner__repo")
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertTrue(res.output.split()[0] == "status=v1", res.output)
+        self.assertIn("migrate", res.output)
+        self.assertEqual(before, self.canonical().read_bytes())
+
+    def test_invalid_exit_zero_no_traceback(self):
+        self.canonical().parent.mkdir(parents=True)
+        self.canonical().write_text("{broken", encoding="utf-8")
+        before = self.canonical().read_bytes()
+        res = self._invoke("--slug", "owner__repo")
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertTrue(res.output.split()[0] == "status=invalid", res.output)
+        self.assertIn("JSON 损坏", res.output)
+        self.assertNotIn("Traceback", res.output)
+        self.assertEqual(before, self.canonical().read_bytes())
+
+    def test_mirror_true_in_cli_output(self):
+        data = sample_data()
+        data["meta"]["owner_machine"] = "definitely-not-" + W._local_hostname()
+        write_json(self.canonical(), data)
+        res = self._invoke("--slug", "owner__repo")
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertIn("mirror=true", res.output)
+
+    def test_notes_warn_emitted_as_warn_line(self):
+        data = sample_data()
+        data["meta"]["owner_machine"] = W._local_hostname()
+        data["meta"]["notes"] = "n" * 2049
+        write_json(self.canonical(), data)
+        res = self._invoke("--slug", "owner__repo")
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertIn("notes_warn=yes", res.output)
+        self.assertIn("WARN", res.output)
+
+    def test_missing_slug_derives_from_cwd(self):
+        repo = self.cwd_repo()
+        write_json(W.data_path("owner__repo"), sample_data())
+        with mock.patch.object(Path, "cwd", return_value=repo):
+            res = self._invoke()
+        self.assertEqual(0, res.exit_code, res.output)
+        self.assertTrue(res.output.split()[0] == "status=ok", res.output)
+
+    def test_real_io_error_nonzero_no_traceback(self):
+        with mock.patch.object(W, "load_summary", side_effect=OSError("io boom")):
+            res = self._invoke("--slug", "owner__repo")
+        self.assertNotEqual(0, res.exit_code)
+        self.assertIn("读取 watch-list 失败", res.output)
+        self.assertNotIn("Traceback", res.output)
+
+    def test_check_behavior_unchanged(self):
+        # load 新增不改变 check：v1 仍非零、ok 仍 exit 0
+        write_json(self.canonical(), v1_data())
+        res_v1 = self.runner.invoke(C.app, ["watch-list", "check", "--slug", "owner__repo"])
+        self.assertNotEqual(0, res_v1.exit_code)
+        write_json(self.canonical(), sample_data())
+        res_ok = self.runner.invoke(C.app, ["watch-list", "check", "--slug", "owner__repo"])
+        self.assertEqual(0, res_ok.exit_code, res_ok.output)
+
+
+
 class CliTest(HomeMixin, unittest.TestCase):
     """AC1 / AC2 / AC3 / AC7 / AC11 / AC12: open/check CLI 行为。"""
 

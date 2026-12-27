@@ -771,43 +771,64 @@ class OrchestratorContractFixGuardTest(unittest.TestCase):
         self.assertNotIn(".bak.<ts>", self.contract)
         self.assertIn("覆盖式存 `.bak`，无时间戳", self.contract)
 
-    def test_skill_silent_watch_list_legacy_check(self):
+    def test_skill_startup_auto_load_references_definition(self):
         skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
         for anchor in (
-            "遗留检测（静默只读）",
-            "coherd watch-list check",
+            "启动自动加载（只读）",
+            "启动自动加载（只读，唯一定义处）",
+            "coherd watch-list load [--slug <slug>] [--json]",
+            "静默跳过启动加载",
             "不调用 `herdr agent list`",
-            "版本不符",
-            "旧 watcher v1 遗留",
-            "询问用户是否迁移到 v2",
-            "coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>",
-            "汇报机器名与结果",
-            "迁移失败如实报错",
-            "不改该文件",
-            "只读 / 不写队列",
-            "静默正常启动",
+            "不读任务列表",
+            "不查外网",
+            "不算 tick",
+            "只读不写不发不推进",
+            "不载入 `items[]` / `relations[]` 全量",
+            "启动快照 ≠ 进度视图",
+            "默认静默",
+            "零输出",
+            "只读镜像",
+            "missing",
+            "invalid",
+            "禁写 watch-list/`queue[]`/`actions[]`、禁 bootstrap 覆盖",
+            "tick 报错上报用户",
+            "notes > 2048",
         ):
             self.assertIn(anchor, skill)
-        # 不再要求加载前询问 watcher 下线
-        self.assertNotIn("已下线", skill)
-        self.assertNotIn("并存确认", skill)
-        self.assertNotIn("不并存双写者", skill)
+        # 旧的独立「遗留检测/check」步骤已删除
+        self.assertNotIn("遗留检测（静默只读）", skill)
+        self.assertNotIn("加载前**静默**执行 `coherd watch-list check`", skill)
 
-    def test_orchestrator_doc_syncs_silent_legacy_check(self):
+    def test_orchestrator_doc_defines_startup_auto_load(self):
         doc = _read("orchestrator.md")
         for anchor in (
-            "加载前遗留检测（静默只读）",
-            "coherd watch-list check",
-            "不调用 `herdr agent list`",
-            "版本不符",
-            "旧 watcher v1 遗留",
+            "启动自动加载（只读，唯一定义处）",
+            "coherd watch-list load [--slug <slug>] [--json]",
+            "派生失败或非 git 目录 → 静默跳过启动加载",
+            "仅 `meta` 关键字段",
+            "不载入 `items[]` / `relations[]` 全量",
+            "不算 tick",
+            "不写任何字段",
+            "不发 peer 消息",
+            "不推进队列",
+            "不查外网/issue/CI",
+            "不调 `herdr agent list`",
+            "不读任务列表",
+            "启动快照 ≠ 进度视图",
+            "完全静默零输出",
+            "仅异常 / WARN / 只读镜像给一行",
+            "一行只读镜像提醒",
             "询问用户是否迁移到 v2",
             "coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>",
-            "汇报机器名与结果",
-            "不改该文件",
-            "静默正常启动",
+            "首次 tick 的 bootstrap 仅文件不存在才触发",
+            "写 fail-closed",
+            "禁止写 watch-list / `queue[]` / `actions[]`、禁止 bootstrap 覆盖",
+            "坏文件不被任何路径覆盖",
+            "tick 报错上报用户",
+            "notes > 2048",
         ):
             self.assertIn(anchor, doc)
+        self.assertNotIn("加载前遗留检测", doc)
 
     def test_migration_backup_precedes_atomic_replace(self):
         sec = self.doc.split("校验与一次性迁移", 1)[1]
@@ -891,17 +912,16 @@ class OrchestratorContractDetailGuardTest(unittest.TestCase):
     def test_contract_s10_watcher_legacy_note(self):
         self.assertIn("libero/orchestrator.md（旧名 watcher）", self.contract)
 
-    def test_skill_silent_watch_list_check_no_agent_list_probe(self):
-        self.assertIn("遗留检测（静默只读）", self.skill)
-        self.assertIn("coherd watch-list check", self.skill)
+    def test_skill_startup_auto_load_is_readonly_and_silent(self):
+        self.assertIn("启动自动加载（只读）", self.skill)
+        self.assertIn("coherd watch-list load [--slug <slug>] [--json]", self.skill)
         self.assertIn("不调用 `herdr agent list`", self.skill)
-        self.assertIn("仅当", self.skill)
-        self.assertIn("版本不符", self.skill)
-        self.assertIn("询问用户是否迁移到 v2", self.skill)
+        self.assertIn("不算 tick", self.skill)
+        self.assertIn("默认静默", self.skill)
+        self.assertIn("--slug", self.skill)
         self.assertIn("coherd watch-list migrate --file", self.skill)
         self.assertIn("--owner-machine <本机 hostname -s>", self.skill)
-        self.assertIn("静默正常启动", self.skill)
-        self.assertNotIn("并存检测", self.skill)
+        self.assertNotIn("遗留检测（静默只读）", self.skill)
 
 class RealReverseInjectionTest(unittest.TestCase):
     """AC11: 真实反向注入——副本 roles 目录删关键约束后，跑真实守卫测试断言失败。"""

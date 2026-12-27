@@ -40,10 +40,16 @@
 - **兼容别名（仅加载参数级别）**：`watcher` 参数**等同** `orchestrator`。加载说明须在加载前输出一行**弃用提示**指向新名 `orchestrator`，并读**同一份** `~/.config/coherd/orchestrator.md`。角色词表（消息角色词表、会话治理角色词、治理扩展）同步支持 `orchestrator`，旧名 `watcher` 保留为兼容别名。
 - **改名范围**：watch-list 数据路径、`coherd watch-list` 命令名与数据文件名**不改**。
 - **加载方式**：`/skill:coherd orchestrator`（或短名别名 `orch`、兼容别名 `watcher`）——**仅角色名，不接 peer 参数**；加载器读到多余 peer 参数即报错停止加载（不做 simple 式的对端推断）。
-- **加载前遗留检测（静默只读）**：加载前**静默**执行 `coherd watch-list check`（cwd 派生 slug；**不调用 `herdr agent list`**，不打断正常启动）。**仅当**输出报**版本不符**（旧 watcher v1 遗留）才**询问用户是否迁移到 v2**：
-  - 用户确认 → 用错误输出中的路径执行 `coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>`，并**汇报机器名与结果**；迁移失败如实报错；
-  - 用户拒绝 → **不改该文件**（后续只读 / 不写队列并提示用户）；
-  - `ok` / 数据文件不存在 / 其它非版本问题 → **不询问**，**静默正常启动**。
+- **启动自动加载（只读，唯一定义处）**：加载时自动读取当前仓库 watch-list（不再有单独的「遗留检测 / check」用户可见步骤）——执行只读 `coherd watch-list load [--slug <slug>] [--json]`（cwd 派生 slug；**派生失败或非 git 目录 → 静默跳过启动加载，不报错、不猜路径**；`--slug` 可显式指定）。
+  - **载入范围**：仅 `meta` 关键字段（`owner_machine` / `ws` 等）+ `queue[]` 全量精简字段（`key` / `ref` / `state` / `ws` / `machine` / `mode` / `tracker` / `note`）；**不载入 `items[]` / `relations[]` 全量**。
+  - **边界（一次性本地只读）**：**不算 tick**（tick 仍仅用户定时器或显式指令触发）；**不写任何字段**（含 `updated_at` / `last_verified_at` / `cooldown`）、**不发 peer 消息**、**不推进队列**（不开票、不改 state、不判闭环）；**不查外网/issue/CI**、**不调 `herdr agent list`**、**不读任务列表**。**启动快照 ≠ 进度视图**（进度唯一视图仍是 `coherd task list`，只属 tick / 用户触发）。
+  - **输出与默认静默**：`status ∈ ok|missing|v1|invalid`；`ok/missing/v1/invalid` 均 exit 0（真 IO 异常才非零）；默认文本首 token `status=`、`--json` 结构化，字段含 `queue_count` / `next_ref`（数组序首个非 done）/ `owner_machine` / `mirror`（本机 `hostname -s` 小写与 `owner_machine` 字面比较）/ `notes_warn` / `error`；`--json` 附 `queue` 精简字段。**v2 ok + 本机 owner + 无 notes WARN → 完全静默零输出**（摘要仅载入上下文不打印；无开关）；仅异常 / WARN / 只读镜像给一行。
+  - **异常分级**：
+    - **非 owner（mirror）**：一行只读镜像提醒；只读不写、tick 不推进、队列变更上报用户；
+    - **v1（旧 watcher 遗留）**：一行提醒并**询问用户是否迁移到 v2**——确认 → `coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>`（`<path>` 取 load 输出 path）并**汇报机器名与结果**，随后重新 load；拒绝 → **不改该文件**，只读 / 不写队列并提示；
+    - **missing（文件不存在）**：**静默**启动空队列；**首次 tick 的 bootstrap 仅文件不存在才触发**；
+    - **invalid（坏 JSON / 校验失败）**：一行错误摘要提醒后继续加载（角色仍可用），但**写 fail-closed**——**禁止写 watch-list / `queue[]` / `actions[]`、禁止 bootstrap 覆盖**（坏文件不被任何路径覆盖），tick 报错上报用户直到文件修好；
+    - **notes > 2048**：一行 WARN（非阻断），正常可写。
 - **静默上线**：`HERDR_ENV=1` 时先 `herdr agent rename "$HERDR_PANE_ID" "<ws-slug>-orchestrator"`；**不发上线消息、无 standby 握手**；非集群环境（`HERDR_ENV` 未设）跳过 rename。
 - **占用即报错**：目标名已被占用（`agent_name_taken`）→ 报错停止加载，**不顶替**；不定义多实例 orchestrator。
 - **出站**：可经 `coherd feedback` / `coherd notify` 向**显式全名** peer（如 `<ws>-coordinator` / `<ws>-led`）发消息；peer 必须写全名，**不推断、不猜对端**（省略 peer 即报错，不扩 simple 模式对端自动推断）。非集群环境无显式 peer 或送达失败 → 只报错或在本地汇报中记录一行，**不静默丢弃**。

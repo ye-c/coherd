@@ -54,10 +54,7 @@ description: 把当前 agent 加载为 coherd 协作集群的某个角色(coordi
   3. 非 herdr 环境(HERDR_ENV 未设)则跳过 rename
 - libero 分支详见 ~/.config/coherd/libero.md(辅助角色); standalone/cluster 同样按有无 peer 参数区分; cluster 模式的 libero rename 走下方步骤 0, standalone 走本节 1-3。
 - **orchestrator 加载须知(对齐 ~/.config/coherd/orchestrator.md 静默上线)**: 仅角色名加载, **不接 peer 参数**(带 peer 参数报错停止); 读 ~/.config/coherd/CONTRACT.md + ~/.config/coherd/orchestrator.md; 不要求 HERDR_ENV:
-  0. **遗留检测（静默只读）**: 加载前**静默**执行 `coherd watch-list check`（cwd 派生 slug；**不调用 `herdr agent list`**，不打断正常启动）。**仅当**输出报**版本不符**（旧 watcher v1 遗留）才**询问用户是否迁移到 v2**：
-     - 用户确认 → orchestrator 用错误输出中的路径执行 `coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>`，并**汇报机器名与结果**；迁移失败如实报错；
-     - 用户拒绝 → **不改该文件**（后续只读 / 不写队列并提示用户）；
-     - `ok` / 数据文件不存在 / 其它非版本问题 → **不询问**，**静默正常启动**。
+  0. **启动自动加载（只读）**: 按 `~/.config/coherd/orchestrator.md`「启动自动加载（只读，唯一定义处）」执行（两处措辞一致，本节仅引用）：加载即静默只读执行 `coherd watch-list load [--slug <slug>] [--json]`（cwd 派生 slug；**派生失败或非 git 目录 → 静默跳过启动加载**，不报错不猜路径；`--slug` 可显式指定；**不调用 `herdr agent list`**、不读任务列表、不查外网）。**不算 tick**、只读不写不发不推进；仅载入 `meta` 关键字段 + `queue[]` 精简全量，**不载入 `items[]` / `relations[]` 全量**；启动快照 ≠ 进度视图。**默认静默**（v2 ok + 本机 owner + 无 notes WARN → 零输出，摘要仅入上下文）；仅异常 / WARN / 只读镜像给一行：**v1** → 一行提醒并问是否迁移（确认 → `coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>` 并汇报机器名与结果、重新 load；拒绝 → 不改文件、只读不写队列）；**missing** → 静默空队列（首次 tick bootstrap 仅文件不存在才触发）；**invalid** → 一行错误提醒后继续加载但**禁写 watch-list/`queue[]`/`actions[]`、禁 bootstrap 覆盖**、tick 报错上报用户；**非 owner（mirror）** → 一行只读镜像提醒；**notes > 2048** → 一行 WARN。
   1. HERDR_ENV=1 时静默上线 `herdr agent rename "$HERDR_PANE_ID" "<label>-orchestrator"`, label 取本 pane workspace 短号小写(如 HERDR_WORKSPACE_ID=wB → wb-orchestrator; 对齐 bin/coherd 的 `${WS_SLUG}-<role>` 命名); **不发上线消息、无 standby 握手**。
   2. 报 agent_name_taken → 报错停止加载, 不顶替(不定义多实例 orchestrator)。
   3. 非 herdr 环境(HERDR_ENV 未设)跳过 rename。

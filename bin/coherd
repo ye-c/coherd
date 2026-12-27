@@ -89,7 +89,7 @@ coherd — 从零拉起 herdr 多 agent 协作集群
   notify           向 peer 发单向知会 (上报/ack/开工/交付; 无需回执)
   diff             改动面白名单核验 (白名单内/他人域/白名单外)
   compact          会话治理 L2 兜底压缩 (先 /compact 再契约重载)
-  watch-list       watch-list 只读查看/校验/迁移 (open|check|migrate)
+  watch-list       watch-list 只读查看/校验/迁移/启动摘要 (open|check|migrate|load)
 EOF
 }
 

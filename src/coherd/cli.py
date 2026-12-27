@@ -618,6 +618,45 @@ def watch_list_check(
     typer.echo(f"ok: {path}")
 
 
+@watch_list_app.command(name="load")
+def watch_list_load(
+    slug: str = typer.Option(
+        None, "--slug", help="仓库标识（缺省由当前目录派生；派生失败/非 git 由加载方静默跳过）"
+    ),
+    json_out: bool = typer.Option(
+        False, "--json", help="输出结构化 JSON（status + 摘要字段；含 queue 精简字段）"
+    ),
+) -> None:
+    """启动用只读摘要：status ∈ ok|missing|v1|invalid，四状态均 exit 0，零写盘。
+
+    只读校验并输出 queue 摘要（queue_count / next_ref / owner_machine / mirror /
+    notes_warn / error）；真 IO 异常才非零。不写任何文件，不改变 check 行为。
+    """
+    try:
+        path = W.data_path(slug or W.derive_slug(Path.cwd()))
+    except W.WatchListError as e:
+        _fatal(str(e))
+        return
+    try:
+        summary = W.load_summary(path)
+    except OSError as e:
+        _fatal(f"读取 watch-list 失败: {e}")
+        return
+    if json_out:
+        typer.echo(json.dumps(summary, ensure_ascii=False))
+    else:
+        err = f" error={summary['error']}" if summary.get("error") else ""
+        typer.echo(
+            f"status={summary['status']} queue_count={summary['queue_count']} "
+            f"next_ref={summary['next_ref'] or '-'} "
+            f"owner_machine={summary['owner_machine'] or '-'} "
+            f"mirror={'true' if summary['mirror'] else 'false'} "
+            f"notes_warn={'yes' if summary['notes_warn'] else 'no'}{err}"
+        )
+    if summary.get("notes_warn"):
+        typer.echo(summary["notes_warn"], err=True)
+
+
 @watch_list_app.command(name="migrate")
 def watch_list_migrate(
     file: str = typer.Option(

@@ -11,6 +11,7 @@ import html
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -31,6 +32,8 @@ ACTION_KINDS = ("merge", "close", "rerun")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # meta.notes 超阈只向 stderr 打一行 WARN（非阻断，不设 error 开关）
 NOTES_WARN_CHARS = 2048
+# 启动加载摘要的 queue[] 精简字段（不载 items[]/relations[] 全量）
+LOAD_TRIM_FIELDS = ("key", "ref", "state", "ws", "machine", "mode", "tracker", "note")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 # 视觉令牌与组件样式唯一取值源（已审计基线 watch-redesign.css；规则内不得散落色值）。
@@ -511,6 +514,77 @@ def migrate_watch_list(path: Path, owner_machine: str) -> dict:
         "path": str(p),
         "backup": str(bak),
         "notes_warn": notes_warn(notes),
+    }
+
+
+def _local_hostname() -> str:
+    """本机主机名短名（小写，与 meta.owner_machine 字面比较）。"""
+    return socket.gethostname().split(".")[0].lower()
+
+
+def load_summary(path: Path, *, hostname: str | None = None) -> dict:
+    """启动用只读摘要（不写任何文件；复用 load_watch_list 校验，不复制校验逻辑）。
+
+    status ∈ ok | missing | v1 | invalid；真 IO 异常（读取失败等）向上抛出。
+    """
+    p = Path(path)
+    host = (hostname if hostname is not None else _local_hostname()).lower()
+    base = {
+        "status": "missing",
+        "path": str(p),
+        "queue_count": 0,
+        "next_ref": None,
+        "owner_machine": None,
+        "mirror": False,
+        "notes_warn": None,
+        "error": None,
+        "queue": [],
+    }
+    if not p.is_file():
+        return base
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError:
+        raise  # 真 IO 异常抛出（CLI 层转非零）
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return {
+            **base,
+            "status": "invalid",
+            "error": f"数据 JSON 损坏: {p}: {e.msg}（行 {e.lineno} 列 {e.colno}）",
+        }
+    if not isinstance(data, dict):
+        return {**base, "status": "invalid", "error": f"数据结构不合规: {p}: 顶层须为对象"}
+    version = data.get("schema_version")
+    if not isinstance(version, bool) and version == 1:
+        return {
+            **base,
+            "status": "v1",
+            "error": (
+                f"schema_version 不符（需 2，不做 v1 双读；旧 watcher v1 遗留）: {p} "
+                "(got 1)；迁移: coherd watch-list migrate --file <path> --owner-machine <本机 hostname -s>"
+            ),
+        }
+    try:
+        validated = load_watch_list(p)
+    except WatchListError as e:
+        return {**base, "status": "invalid", "error": str(e)}
+    meta = validated["meta"]
+    owner = meta["owner_machine"]
+    items = validated["queue"]
+    queue = [{k: it[k] for k in LOAD_TRIM_FIELDS if k in it} for it in items]
+    nxt = next((it["ref"] for it in items if it["state"] != "done"), None)
+    return {
+        "status": "ok",
+        "path": str(p),
+        "queue_count": len(items),
+        "next_ref": nxt,
+        "owner_machine": owner,
+        "mirror": host != owner,
+        "notes_warn": notes_warn(meta.get("notes")),
+        "error": None,
+        "queue": queue,
     }
 
 
