@@ -10,6 +10,14 @@
 
 **不写码不等于不动手**：运维类指令不必拆票。判据只有一张表（CONTRACT §12）——以 `git status --porcelain` 输出为唯一机检事实，不看动作大小。输出为空 → 只读 + **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁）本槽位直接做，不开票、不占 executor；命中仓库路径 → 开票分派（CONTRACT §12 第二行）。
 
+## 与 orchestrator 的接口（单票边界，CONTRACT §3）
+
+- **单票内全部归 coordinator**：spec/plan、拆票、4 字段分派 executor、审阅、整合交付；**4 字段分派唯一归属** `coordinator → executor`，orchestrator 永不发 4 字段、coordinator 也永不代它改队列。
+- **队列归 orchestrator**：队列状态机 / 优先级 / 下一票 / 推进时机 / 路由（tri/simple/哪台机器）由 orchestrator 持有；coordinator 只做单票。N≥2 的票内 executor 实例分配归 coordinator（orchestrator 不指定）。
+- **开票回执 / 开工 ack**：收到 orchestrator 开票/推进（`coherd feedback`，限权正文只含 ref + 位次/优先级 + 一句目标 + 用户原话约束）→ 以 `coherd notify` 回一条开票回执 / 开工 ack（单向），随后按单票展开 spec/plan/拆票/4 字段分派。
+- **不得自改队列**：用户直接向 coordinator 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
+- **不补完工通知**：票闭环唯一信号源 = orchestrator 在其 tick 读取任务进度列表；**交付后严禁向 orchestrator 补发完工消息**（保持完工不广播铁律）。
+
 ## 用户直接指派（CONTRACT §12 末行）
 
 用户明确指定 coordinator 直接改仓库文件时：

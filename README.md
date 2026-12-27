@@ -17,7 +17,7 @@ coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活
 - **coordinator**（协调者）：接收你的意图，拆成带验收标准的任务。
 - **executor**（执行者）：实现任务，产出可验证结果。
 - **reviewer**（审查者）：跑验证 + 五查（门禁 → 越界 → 忠实度 → 正确性、安全与可维护性），给 `approve` 或 `revise`。
-- **watcher**（只读观察者，手动加载）：只读观察仓库与集群，维护按仓库持久化的 watch-list（`~/.config/coherd/watch/`），向用户汇报或提醒协调者；不改代码、不裁决、不接分派/审查。契约见 `roles/watcher.md`。
+- **orchestrator**（队列权威，手动加载；旧名 `watcher` 仅作兼容别名）：持该仓库队列状态机、优先级、推进时机与路由，向 facilitator（coordinator/led）限权开票/推进，按授权分级执行常设平台动作（合并已过审 PR / 关票 / 重跑本仓门禁）并审计，维护按仓库持久化的 watch-list（`~/.config/coherd/watch/`）；不改代码、不裁决、不接/不发 4 字段分派、不出审查结论。契约见 `roles/orchestrator.md`。
 - **revise 上限 3 轮**，仍不通过则由 coordinator 仲裁（改判/拆任务/终止）。
 - 三角色是**槽位**：具体 agent CLI 可配置，不绑定任何特定实现（见 docs/configuration.md）。
 
@@ -39,7 +39,9 @@ coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活
 # 手动安装（install.sh 亦可用）
 cp bin/coherd ~/.local/bin/                 # 或 /usr/local/bin，确保在 PATH
 mkdir -p ~/.config/coherd
-cp roles/CONTRACT.md roles/coordinator.md roles/executor.md roles/reviewer.md roles/libero.md roles/watcher.md ~/.config/coherd/
+cp roles/CONTRACT.md roles/coordinator.md roles/executor.md roles/reviewer.md roles/libero.md roles/orchestrator.md ~/.config/coherd/
+# 手动安装升级时清掉旧名副本（不留主文件，避免旧 watcher.md 与新文档并存）：
+rm -f ~/.config/coherd/watcher.md   # 或移为 ~/.config/coherd/watcher.md.bak 留底
 cp roles/CONTRACT-simple.md roles/led.md roles/dev.md ~/.config/coherd/   # 双角色简易模式 (-s)
 mkdir -p ~/.config/coherd/templates                                     # spec/plan 骨架
 cp -R roles/templates/. ~/.config/coherd/templates/                     # 同 spec/plan 骨架
@@ -71,15 +73,15 @@ coherd [init] [-s|--simple] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--ag
 # init 强制(重)建：同 label 已存在时先关闭再重建（CONTRACT.md/brief/agent 配置改动后重启用）；不存在则等同普通创建
 # -s / --simple   双角色简易模式：led（检查者）/ dev（执行者）两个 tab；-p 在该模式下无意义（忽略并告警）
 # -p / --portrait 竖屏布局（默认横屏，无需赋值，存在即启用）
-# -t / --tabs     每角色独立 tab（1 coord / 2 rev / 3 exec / 4 libero 手动 / 5 watcher）；与 -p 互斥，tabs 优先；-s 恒用 tab，此 flag 冗余
+# -t / --tabs     每角色独立 tab（1 coord / 2 rev / 3 exec / 4 libero 手动 / 5 orchestrator）；与 -p 互斥，tabs 优先；-s 恒用 tab，此 flag 冗余
 # -e / --executors 启动执行者数量（1–8，默认 1；N≥2 时强制 tabs 布局）；与 -s 互斥
 # --agent         按角色覆盖本次启动命令（如 --agent led=codex,dev=opencode）；per-run，优先于 COHERD_*_CMD 与 PATH 回退
 ```
 
 - 横屏（默认）：reviewer 左上 / executor 右上 / coordinator 下全宽
 - 竖屏：`-p` / `--portrait` 触发 — coordinator 上 / reviewer 中 / executor 下
-- tabs：`-t` / `--tabs` 触发 — 每角色独立 tab（1 coord / 2 rev / 3 exec），另备 4-libero / 5-watcher 自由 tab 供手动加载
-- 多执行者：`-e N`（N≥2，上限 8）触发 — 强制 tabs 布局（1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero / N+4 watcher）
+- tabs：`-t` / `--tabs` 触发 — 每角色独立 tab（1 coord / 2 rev / 3 exec），另备 4-libero / 5-orchestrator 自由 tab 供手动加载
+- 多执行者：`-e N`（N≥2，上限 8）触发 — 强制 tabs 布局（1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero / N+4 orchestrator）
 - simple（`-s`）恒两个 tab：1 led / 2 dev（无需 `-t`）
 - agent 命名：`-e 1`（或默认）为 `${ws}-coordinator` / `${ws}-executor` / `${ws}-reviewer`；`-e N`（N≥2）时执行者带序号 `${ws}-executor-<n>`（n = 1..N），coordinator / reviewer 名不变
 - 消息标记：agent 间 `coherd feedback` / `coherd notify` 由 CLI 注入 `[<role>|feedback]:` / `[<role>|notify]:` 前缀；多执行者时带实例序号，如 `[executor#2|notify]:`（接收端只匹配 role，序号仅供展示）
@@ -89,7 +91,7 @@ coherd [init] [-s|--simple] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--ag
 coherd                              # 在当前目录起集群（横屏）
 coherd ~/code/myapp                 # 指定仓库
 coherd -p ~/code/myapp mylabel      # 竖屏 + 自定义标签
-coherd -t ~/code/myapp              # 每角色独立 tab（含手动 libero、空 watcher tab）
+coherd -t ~/code/myapp              # 每角色独立 tab（含手动 libero、空 orchestrator tab）
 coherd -e 3 ~/code/myapp            # 启动 3 个 executor 并行集群（强制 tabs）
 coherd -s ~/code/myapp              # 双角色简易模式（led / dev 两个 tab）
 coherd init ~/code/myapp            # 强制重建同 label 集群（已存在先关闭）
@@ -146,7 +148,7 @@ coherd notify   <peer_agent> "<正文>"   # 单向知会：无需回执（ack / 
 
 ## 三 agent 协作契约
 
-完整契约见 `roles/CONTRACT.md`（公共，安装到 `~/.config/coherd/CONTRACT.md`）+ 五份 per-role（`roles/{coordinator,executor,reviewer,libero}.md` 与辅助角色 `roles/watcher.md`——手动加载的只读观察者，watch-list 数值与仓库标识规则唯一定义处），要点：
+完整契约见 `roles/CONTRACT.md`（公共，安装到 `~/.config/coherd/CONTRACT.md`）+ 五份 per-role（`roles/{coordinator,executor,reviewer,libero}.md` 与辅助角色 `roles/orchestrator.md`——手动加载的队列权威，数值参数、仓库标识规则与 watch-list/queue/actions 数据契约、授权分级唯一定义处；旧名 `watcher` 仅兼容别名），要点：
 
 - **分派契约**：coordinator→executor 每条任务必带 4 字段——objective / DoD 验收标准 / 输出格式 / 工具边界。字段缺了先补，模糊不干活。
 - **审查循环**：reviewer 每次必做五查——门禁（任务携带的单行验证命令）→ 改动面越界（对照方案白名单）→ 规格忠实度 → 正确性 → 安全性与可维护性；给双向结论，revise 上限 3 轮。

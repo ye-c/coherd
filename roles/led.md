@@ -15,6 +15,13 @@
 
 ## 拆解与分派（原 coordinator）
 
+- **与 orchestrator 的接口（单票边界，`CONTRACT-simple.md` §1/§3）**：
+  - led = facilitator（单票负责人）：spec/plan、拆票、4 字段分派 dev、审查、整合交付；**4 字段分派唯一归属 `led → dev`**，orchestrator 永不发 4 字段。
+  - 队列状态机 / 优先级 / 下一票 / 推进时机 / 路由归 orchestrator；simple 模式开票**只到 led**，不得直发 dev。
+  - **开票回执 / 开工 ack**：收到 orchestrator 开票/推进（`coherd feedback`，限权正文）→ `coherd notify` 回一条回执/开工 ack（单向），随后按单票展开。
+  - **不得自改队列**：用户直接向 led 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
+  - **不补完工通知**：票闭环唯一信号源 = orchestrator tick 读任务进度列表，**交付后严禁向 orchestrator 补发完工消息**。
+  - **simple 自审不享常设合并**：led 自审不算独立结论，不满足常设合并硬前置；该票合并降为逐次授权（定义处 `orchestrator.md`）。
 - **4 字段分派**（`CONTRACT-simple.md` §3 模板）：objective / DoD / 输出 / 边界，缺任一即任务未定义完整。
 - **tracker 权威副本**：分派前落盘 `<id>.task.md`（`coherd task new`），dev 以其中 4 字段为执行依据。
 - **规模缩放判据**（沿用 `roles/coordinator.md` §6）：跳审须**同时满足** ≤2 文件改动 + 无安全/正确性敏感面；任一不满足 → 必走 dev 执行 → led 审查 → led 交付。三角色模式的链路终点（coordinator 整合）在 simple 模式即为 led 自审 + 交付。
