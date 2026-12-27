@@ -29,7 +29,7 @@ QUEUE_STATES = ("queued", "active", "blocked", "done")
 QUEUE_MODES = ("tri", "simple")
 ACTION_KINDS = ("merge", "close", "rerun")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
-# meta.notes 超阈只向 stderr 打一行 WARN（非阻断，不设 error 开关；票D M5）
+# meta.notes 超阈只向 stderr 打一行 WARN（非阻断，不设 error 开关）
 NOTES_WARN_CHARS = 2048
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
@@ -448,7 +448,7 @@ def _validate_actions(p: Path, actions: list[dict]) -> None:
 
 
 def migrate_watch_list(path: Path, owner_machine: str) -> dict:
-    """v1 → v2 机械迁移（M3）：保真 meta/items/relations 与 notes，补空 queue[]/actions[] 与 meta.owner_machine。
+    """v1 → v2 机械迁移：保真 meta/items/relations 与 notes，补空 queue[]/actions[] 与 meta.owner_machine。
 
     顺序：构造候选 → 临时文件校验通过 → 原文件备份 `.bak`（覆盖式）→ 原子替换。
     仅接受 v1；已是 v2 → 幂等提示不写；其它版本/坏 JSON/校验失败/写失败 → 原文件不动。

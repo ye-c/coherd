@@ -328,7 +328,7 @@ class LoadTest(HomeMixin, unittest.TestCase):
         self.assertIn("schema_version", str(ctx.exception))
         self.assertIn("需 2", str(ctx.exception))
         self.assertIn("不做 v1 双读", str(ctx.exception))
-        # M1: v1 报错加迁移指路（文档 + migrate 命令）
+        # v1 报错加迁移指路（文档 + migrate 命令）
         self.assertIn("orchestrator.md", str(ctx.exception))
         self.assertIn("watch-list migrate", str(ctx.exception))
 
@@ -448,7 +448,7 @@ class QueueValidationTest(HomeMixin, unittest.TestCase):
         self.assertEqual(4, len(self._load(data)["queue"]))
 
     def test_cross_machine_same_ws_two_active_is_legal(self):
-        # M2: 双机 (machine, ws) 两轴互不误伤
+        # 双机 (machine, ws) 两轴互不误伤
         data = sample_data()
         extra = dict(data["queue"][0])
         extra["key"] = "t1b"
@@ -783,7 +783,7 @@ def v1_data() -> dict:
 
 
 class MigrateTest(HomeMixin, unittest.TestCase):
-    """票D M3: v1 → v2 机械迁移（保真/幂等/坏数据不动/先 .bak 后原子替换/写失败不替换）。"""
+    """v1 → v2 机械迁移（保真/幂等/坏数据不动/先 .bak 后原子替换/写失败不替换）。"""
 
     def _v1_file(self, notes: str = "历史备注") -> Path:
         data = v1_data()
@@ -876,7 +876,7 @@ class MigrateTest(HomeMixin, unittest.TestCase):
 
 
 class NotesWarnTest(HomeMixin, unittest.TestCase):
-    """票D M5: meta.notes > 2048 字符仅 stderr 一行 WARN, exit 0, 不写文件。"""
+    """meta.notes > 2048 字符仅 stderr 一行 WARN, exit 0, 不写文件。"""
 
     def setUp(self):
         super().setUp()

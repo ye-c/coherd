@@ -152,7 +152,7 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 - **边证据形态**：只记录有出处的关系——issue/PR 正文或评论的 `depends on #N` / `blocked by #N`、平台 blocked-by 关系、明确前置描述；不确定即省略，不凭推测补边。
 - **边生命周期**：逐 tick 核验 Active / Waiting 条目及其边；来源失效即删；幽灵端点边按同一陈旧 / 移除窗口老化删除，不无限累积；Done 相关边随条目淘汰删除（数值沿用下方「滚动窗口、陈旧清理」定义处，不另立数值）。
 - **查看页范围（如实）**：`coherd watch-list open` 生成的只读页面**当前只展示 `items` / `relations`，不展示 `queue` / `actions`**（校验会读全量 v2 结构；`queue`/`actions` 供 orchestrator 与校验消费，不上查看页）。
-- **写权与只读镜像规则（M2）**：**本机身份 = `hostname -s` 小写短名**（与 `meta.owner_machine` 按原样字面比较）。一致 → 唯一写者可写 watch-list / `queue[]` / `actions[]` / `notes` / `cooldown`；**不一致 → 只读镜像模式**：不写任何字段、**tick 只读不推进**、队列变更/授权请求**上报用户**（沿用 §3 降级口径），直到人工接管；**接管写权 = 人工改 `meta.owner_machine`**，改前须确认原 owner 已停 tick（单写者约束）。**镜像机的项仅作计划**（跨机无传输通道）：实际执行需在 owner 机开票或切换 owner，否则会误当 bug。
+- **写权与只读镜像规则**：**本机身份 = `hostname -s` 小写短名**（与 `meta.owner_machine` 按原样字面比较）。一致 → 唯一写者可写 watch-list / `queue[]` / `actions[]` / `notes` / `cooldown`；**不一致 → 只读镜像模式**：不写任何字段、**tick 只读不推进**、队列变更/授权请求**上报用户**（沿用 §3 降级口径），直到人工接管；**接管写权 = 人工改 `meta.owner_machine`**，改前须确认原 owner 已停 tick（单写者约束）。**镜像机的项仅作计划**（跨机无传输通道）：实际执行需在 owner 机开票或切换 owner，否则会误当 bug。
 - **只读查看页**：`coherd watch-list open` 只读消费该数据生成单文件静态页面（orchestrator 不写页面）；页面内联行与关系表为事实真值，图**按 ref 划分节点**（同一 item 内不同 ref 之间的边照常成图，不因聚合退化为自环），未参与边的 ref 不上图，幽灵节点虚线、环断边但不隐藏事实。
 
 #### `queue[]`（队列项）
@@ -174,7 +174,7 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 | `updated_at` | 是 | 更新时间 |
 
 - **优先级 = 数组顺序**，不另设优先级字段。
-- **不变量**：同一 **`(machine, ws)`** 同时至多 1 个 `active`（双机默认 label 同名时互不误伤）；`blocked` 必须带非空 `note`；`done` 按 **72 小时 ∩ ≤20 条**滚动淘汰。
+- **不变量**：同一 **`(machine, ws)`** 同时至多 1 个 `active`（多机默认 label 同名时互不误伤）；`blocked` 必须带非空 `note`；`done` 按 **72 小时 ∩ ≤20 条**滚动淘汰。
 
 #### `actions[]`（常设动作审计）
 

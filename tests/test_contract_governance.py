@@ -468,8 +468,8 @@ class Issue39FixesTest(unittest.TestCase):
 
 
 
-class Pr42CommentsFixContractGuardTest(unittest.TestCase):
-    """票D（PR #42 评论修复）跨文档守卫：M1/M2/M3 联动/M4/M5/nit。"""
+class OrchestratorCrossDocContractGuardTest(unittest.TestCase):
+    """跨文档守卫：辅助角色例外、双轴字段与不变量、install 迁移指路、verdict head、notes WARN、§10 旧名注记。"""
 
     def setUp(self):
         self.doc = _read(ROLES / "orchestrator.md")
@@ -478,11 +478,11 @@ class Pr42CommentsFixContractGuardTest(unittest.TestCase):
         self.reviewer = _read(ROLES / "reviewer.md")
         self.install = _read(REPO / "install.sh")
 
-    def test_m1_no_bare_contradiction(self):
+    def test_contract_simple_orchestrator_exception_no_bare_contradiction(self):
         self.assertIn("orchestrator 例外", self.simple)
         self.assertNotIn("辅助角色不进本模式", self.simple)
 
-    def test_m2_two_axis_fields_and_invariant(self):
+    def test_two_axis_fields_and_invariant(self):
         self.assertIn("`owner_machine`", self.doc)
         self.assertIn("| `machine` |", self.doc)
         self.assertIn("(machine, ws)", self.doc)
@@ -490,25 +490,25 @@ class Pr42CommentsFixContractGuardTest(unittest.TestCase):
         self.assertNotIn("同 ws ≤1 active", self.doc)
         self.assertNotIn("非跨仓库 / 跨机", self.doc)
 
-    def test_m3_install_warning_points_to_migrate_command(self):
+    def test_install_warning_points_to_migrate_command(self):
         self.assertIn("watch-list migrate --file", self.install)
         self.assertIn("--owner-machine", self.install)
         self.assertIn("watcher.md.bak", self.install)
 
-    def test_m4_reviewer_head_and_historical_rule(self):
+    def test_reviewer_head_and_historical_rule(self):
         self.assertIn("结论文件必填被审 head SHA", self.reviewer)
         self.assertIn("历史结论缺 `head` 字段视为无 SHA 依据", self.reviewer)
 
-    def test_m5_notes_warn_contract(self):
+    def test_notes_warn_contract(self):
         self.assertIn("超 2048 字符", self.doc)
         self.assertIn("不设 error 开关", self.doc)
 
-    def test_nit2_s10_watcher_legacy_note(self):
+    def test_contract_s10_watcher_legacy_note(self):
         self.assertIn("libero/orchestrator.md（旧名 watcher）", self.contract)
 
 
 class InstallScriptBehaviorTest(unittest.TestCase):
-    """票C / W2: 临时 HOME + stub herdr/jq/uv 实跑 install.sh，验证清理/镜像/幂等/v1 警告。"""
+    """安装行为测试：临时 HOME + stub herdr/jq/uv 实跑 install.sh，验证清理/镜像/幂等/v1 警告。"""
 
     def _run(self, home: Path):
         stub = home / "stub"

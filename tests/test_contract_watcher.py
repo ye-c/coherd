@@ -225,7 +225,7 @@ class WatcherWatchListTest(unittest.TestCase):
     def test_contract_s5_whitelist_row(self):
         sec5 = _section(_read("CONTRACT.md"), "## 5. ")
         self.assertIn("| orchestrator |", sec5)
-        # R1: §5 禁止列不得出现「改队列」裸条（与允许列 queue[] 矛盾）
+        # §5 禁止列不得出现「改队列」裸条（与允许列 queue[] 矛盾）
         self.assertNotIn("；改队列（", sec5)
         self.assertIn("非本角色入口改队列", sec5)
 
@@ -703,8 +703,8 @@ class OrchestratorAliasLoaderTest(unittest.TestCase):
 
 
 
-class OrchestratorCrossReviewFixesTest(unittest.TestCase):
-    """票C（PR #42 libero 交叉复审）契约补漏守卫。"""
+class OrchestratorContractFixGuardTest(unittest.TestCase):
+    """跨文档契约补漏守卫：授权/治理/降级/范围/文案/兼容并存。"""
 
     def setUp(self):
         self.doc = _read("orchestrator.md")
@@ -775,8 +775,8 @@ class OrchestratorCrossReviewFixesTest(unittest.TestCase):
 
 
 
-class Pr42TicketDGuardTest(unittest.TestCase):
-    """票D（PR #42 评论修复）：M1–M5 与 nit1–4 契约守卫。"""
+class OrchestratorContractDetailGuardTest(unittest.TestCase):
+    """契约细节守卫：跨机写权、迁移命令、存量 verdict、notes WARN、分发/禁事措辞。"""
 
     def setUp(self):
         self.doc = _read("orchestrator.md")
@@ -785,11 +785,11 @@ class Pr42TicketDGuardTest(unittest.TestCase):
         self.reviewer = _read("reviewer.md")
         self.skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
 
-    def test_m1_contract_simple_orchestrator_exception(self):
+    def test_contract_simple_orchestrator_exception(self):
         self.assertIn("orchestrator 例外", self.simple)
         self.assertNotIn("辅助角色不进本模式", self.simple)
 
-    def test_m2_owner_machine_and_queue_machine_fields(self):
+    def test_owner_machine_and_queue_machine_fields(self):
         for anchor in (
             "`owner_machine`（必填非空串：本 watch-list 文件的唯一写者机器",
             "| `machine` | 是 | 目标执行机器",
@@ -801,7 +801,7 @@ class Pr42TicketDGuardTest(unittest.TestCase):
         self.assertNotIn("同 ws ≤1 active", self.doc)
         self.assertNotIn("非跨仓库 / 跨机", self.doc)
 
-    def test_m2_mirror_rules_documented(self):
+    def test_mirror_rules_documented(self):
         for anchor in (
             "写权与只读镜像规则",
             "只读镜像模式",
@@ -812,11 +812,11 @@ class Pr42TicketDGuardTest(unittest.TestCase):
         ):
             self.assertIn(anchor, self.doc)
 
-    def test_m2_merge_verdict_cross_machine_downgrade(self):
+    def test_merge_verdict_cross_machine_downgrade(self):
         for anchor in ("本机可读", "跨机 / 不可读 / 存量 verdict 缺 `head`"):
             self.assertIn(anchor, self.doc)
 
-    def test_m3_mechanical_migrate_documented(self):
+    def test_mechanical_migrate_documented(self):
         for anchor in (
             "coherd watch-list migrate --file <path> --owner-machine <name>",
             "机械骨架迁移",
@@ -825,12 +825,12 @@ class Pr42TicketDGuardTest(unittest.TestCase):
         ):
             self.assertIn(anchor, self.doc)
 
-    def test_m4_historical_verdict_without_head(self):
+    def test_historical_verdict_without_head(self):
         for anchor in ("历史结论缺 `head` 字段视为无 SHA 依据", "不改写存量"):
             self.assertIn(anchor, self.reviewer)
         self.assertIn("存量 verdict 缺 `head`", self.doc)
 
-    def test_m5_notes_warn_documented(self):
+    def test_notes_warn_documented(self):
         for anchor in (
             "超 2048 字符时 `coherd watch-list check` 仅向 stderr 打一行 WARN",
             "不设 error 开关",
@@ -838,26 +838,26 @@ class Pr42TicketDGuardTest(unittest.TestCase):
         ):
             self.assertIn(anchor, self.doc)
 
-    def test_nit3_watchlist_code_change_ban(self):
+    def test_watchlist_code_change_ban_scope(self):
         self.assertIn("不得要求或实施变更 watch-list 数据路径/命令名的代码改动", self.doc)
         self.assertIn("属开发面，走 facilitator 开票", self.doc)
         self.assertNotIn("修改 watch-list 数据路径/命令名。", self.doc)
 
-    def test_nit4_dispatch_distinction(self):
+    def test_facilitator_dispatch_vs_user_directive_distinction(self):
         self.assertIn("不接受 facilitator（coordinator/led）的 4 字段分派", self.doc)
         self.assertIn("用户直接指令不受限", self.doc)
         self.assertNotIn("不接分派、不执行分派", self.doc)
 
-    def test_nit2_s10_listing(self):
+    def test_contract_s10_watcher_legacy_note(self):
         self.assertIn("libero/orchestrator.md（旧名 watcher）", self.contract)
 
-    def test_nit1_skill_user_confirm_no_probe(self):
+    def test_skill_user_confirm_no_agent_list_probe(self):
         self.assertIn("向用户确认", self.skill)
         self.assertIn("不调用 `herdr agent list` 等探测命令", self.skill)
         self.assertNotIn("并存检测", self.skill)
 
 class RealReverseInjectionTest(unittest.TestCase):
-    """AC11 / D1: 真实反向注入——副本 roles 目录删关键约束后，跑真实守卫测试断言失败。"""
+    """AC11: 真实反向注入——副本 roles 目录删关键约束后，跑真实守卫测试断言失败。"""
 
     def _mutated_root(self, rel_path: str, needle: str) -> Path:
         tmp = TemporaryDirectory()
