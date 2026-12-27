@@ -306,6 +306,11 @@ describe("焦点模板与重载文本", () => {
     expect(RELOAD_TEXT).not.toContain("上线确认：");
   });
 
+  test("重载文本不作无条件待机（压缩可能在在途任务中）", () => {
+    expect(RELOAD_TEXT).toContain("继续压缩前的在途动作");
+    expect(RELOAD_TEXT).not.toContain("重读完成后即结束本回合待机");
+  });
+
   test("溢出重试 willRetry → followUp 排在其后", () => {
     expect(reloadSendOptions(true, true)).toEqual({ deliverAs: "followUp" });
   });

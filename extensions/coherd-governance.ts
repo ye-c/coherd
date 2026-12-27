@@ -261,7 +261,8 @@ export const FOCUS_TEMPLATE =
 export const RELOAD_TEXT =
   "会话治理重载（不是任务分派）：请重读 ~/.config/coherd/CONTRACT.md 与你自己角色的 " +
   "~/.config/coherd/<role>.md 正文，恢复角色身份与条款记忆；" +
-  "重读完成后即结束本回合待机。本消息不要求上线确认或回执。";
+  "重读完成后继续压缩前的在途动作（沿用未闭环 DoD、阻塞与下一步动作），" +
+  "确无在途动作时才结束本回合待机。本消息不要求上线确认或回执。";
 
 /** 渲染重读文本：把 `<role>` 占位符替换为已解析的实际角色名（不残留字面占位符）。 */
 export function renderReloadText(role: string): string {
