@@ -65,8 +65,8 @@ class ContractLayeringTest(unittest.TestCase):
         self.assertIn("--force", self.doc)
         self.assertIn("用户显式", self.doc)
 
-    def test_watcher_does_not_govern(self):
-        self.assertIn("watcher 不执行治理", self.doc)
+    def test_orchestrator_does_not_govern(self):
+        self.assertIn("orchestrator 不执行治理", self.doc)
 
     def test_no_hardcoded_default_thresholds_in_contract(self):
         for num in HARDCODED_NUMBERS:
@@ -77,18 +77,18 @@ class ContractLayeringTest(unittest.TestCase):
         self.assertIn("不广播 peer", self.doc)
 
 
-class WatcherGovernanceTest(unittest.TestCase):
-    """FR9: watcher 不执行治理，但声明不豁免其进程内自动治理机制。"""
+class OrchestratorGovernanceTest(unittest.TestCase):
+    """FR9: orchestrator 不执行治理，但声明不豁免其进程内自动治理机制。"""
 
-    def test_watcher_role_initiates_no_governance(self):
-        doc = _read(ROLES / "watcher.md")
-        self.assertIn("watcher 角色本身不发起任何治理动作", doc)
+    def test_orchestrator_role_initiates_no_governance(self):
+        doc = _read(ROLES / "orchestrator.md")
+        self.assertIn("orchestrator 角色本身不发起任何治理动作", doc)
 
-    def test_watcher_not_exempt_from_in_process_mechanism(self):
-        self.assertIn("不豁免其进程内自动治理机制", _read(ROLES / "watcher.md"))
+    def test_orchestrator_not_exempt_from_in_process_mechanism(self):
+        self.assertIn("不豁免其进程内自动治理机制", _read(ROLES / "orchestrator.md"))
 
-    def test_watcher_points_to_governance_doc(self):
-        self.assertIn("docs/governance.md", _read(ROLES / "watcher.md"))
+    def test_orchestrator_points_to_governance_doc(self):
+        self.assertIn("docs/governance.md", _read(ROLES / "orchestrator.md"))
 
 
 class CoordinatorFallbackTest(unittest.TestCase):

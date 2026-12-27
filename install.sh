@@ -46,8 +46,9 @@ chmod +x "$HERE/bin/coherd" # 幂等: 确保 target 可执行(不 chmod symlink 
 info "已安装 $BIN_DIR/coherd → $HERE/bin/coherd (symlink)"
 
 # ── 拷贝契约文件 (CONTRACT.md + CONTRACT-simple.md + per-role) ──
-#   per-role 含三角色 (coordinator/executor/reviewer/libero/watcher) + 双角色简易模式 (led/dev)
-ROLE_DOCS=("coordinator" "executor" "reviewer" "libero" "watcher" "led" "dev")
+#   per-role 含三角色 (coordinator/executor/reviewer/libero/orchestrator) + 双角色简易模式 (led/dev)
+#   旧名 watcher.md 不再分发: 已装副本移为 watcher.md.bak 清理 (不留主文件)
+ROLE_DOCS=("coordinator" "executor" "reviewer" "libero" "orchestrator" "led" "dev")
 [ -f "$HERE/roles/CONTRACT.md" ] || die "缺失 $HERE/roles/CONTRACT.md"
 mkdir -p "$CFG_DIR"
 _install_doc() { # 文件名 → 装到 $CFG_DIR (已有则备份后覆盖; .bak 覆盖式只留一份)
@@ -66,6 +67,12 @@ _install_doc "CONTRACT-simple.md" # 双角色简易模式 (-s) 公共契约; 三
 for _rd in "${ROLE_DOCS[@]}"; do
   _install_doc "$_rd.md"
 done
+# 旧名清理: watcher.md 已升格 orchestrator.md, 已装旧副本移为 .bak (不留主文件)
+if [ -e "$CFG_DIR/watcher.md" ]; then
+  rm -f "$CFG_DIR/watcher.md.bak" # 覆盖式: 只保留最新一份
+  mv "$CFG_DIR/watcher.md" "$CFG_DIR/watcher.md.bak"
+  info "已清理旧角色文档 $CFG_DIR/watcher.md → watcher.md.bak"
+fi
 unset _rd _install_doc ROLE_DOCS
 
 # ── 安装工件模板 (roles/templates/ → $CFG_DIR/templates/) ──

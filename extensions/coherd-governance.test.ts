@@ -257,8 +257,16 @@ describe("卡住判据", () => {
 describe("激活判据", () => {
   const agents = [{ pane_id: "p1", name: "w9-executor" }];
 
-  test("显式 COHERD_ROLE=watcher 激活为 watcher", () => {
+  test("显式 COHERD_ROLE=watcher 激活为 watcher（兼容别名）", () => {
     expect(resolveActivation({ COHERD_ROLE: "watcher" }, null)).toBe("watcher");
+  });
+
+  test("显式 COHERD_ROLE=orchestrator 激活为 orchestrator", () => {
+    expect(resolveActivation({ COHERD_ROLE: "orchestrator" }, null)).toBe("orchestrator");
+  });
+
+  test("HERDR_AGENT_NAME=w9-orchestrator-2 解析出角色 orchestrator", () => {
+    expect(resolveActivation({ HERDR_AGENT_NAME: "w9-orchestrator-2", HERDR_WORKSPACE_ID: "w9" }, null)).toBe("orchestrator");
   });
 
   test("HERDR_AGENT_NAME 带 ws 前缀可解析", () => {

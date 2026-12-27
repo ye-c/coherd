@@ -48,7 +48,7 @@ def tearDownModule():
 
 def sample_data() -> dict:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "meta": {
             "slug": "owner__repo",
             "source": "git@github.com:Owner/Repo.git",
@@ -128,6 +128,64 @@ def sample_data() -> dict:
                 "kind": "depends_on",
                 "source": "duplicate edge",
                 "last_verified_at": "2026-12-20T00:00:00Z",
+            },
+        ],
+        "queue": [
+            {
+                "key": "t1",
+                "ref": "issue:301",
+                "state": "active",
+                "ws": "wfa",
+                "mode": "tri",
+                "tracker": "wfa-20261220000000-01",
+                "note": "",
+                "updated_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "key": "t2",
+                "ref": "pr:329",
+                "state": "queued",
+                "ws": "wfa",
+                "mode": "simple",
+                "updated_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "key": "t3",
+                "ref": "issue:302",
+                "state": "blocked",
+                "ws": "wfb",
+                "mode": "tri",
+                "note": "等外部输入",
+                "updated_at": "2026-12-20T00:00:00Z",
+            },
+        ],
+        "actions": [
+            {
+                "at": "2026-12-20T00:00:00Z",
+                "action": "merge",
+                "ref": "pr:329",
+                "basis": "独立审查通过且 CI 同 SHA",
+                "sha": "abc1234",
+                "verdict_path": "/tmp/verdict.md",
+                "ci_run": "ci:1",
+            },
+            {
+                "at": "2026-12-20T00:00:00Z",
+                "action": "close",
+                "ref": "issue:301",
+                "basis": "关联 PR 已合并",
+                "sha": "",
+                "verdict_path": "",
+                "ci_run": "",
+            },
+            {
+                "at": "2026-12-20T00:00:00Z",
+                "action": "rerun",
+                "ref": "pr:329",
+                "basis": "重跑本仓门禁",
+                "sha": "abc1234",
+                "verdict_path": "",
+                "ci_run": "ci:2",
             },
         ],
     }
@@ -235,7 +293,7 @@ class LoadTest(HomeMixin, unittest.TestCase):
 
     def test_load_valid(self):
         path = write_json(self.home / "candidate.json", sample_data())
-        self.assertEqual(1, W.load_watch_list(path)["schema_version"])
+        self.assertEqual(2, W.load_watch_list(path)["schema_version"])
 
     def test_missing_file_has_clear_error_without_fallback(self):
         with self.assertRaises(W.WatchListError) as ctx:
@@ -252,10 +310,20 @@ class LoadTest(HomeMixin, unittest.TestCase):
 
     def test_wrong_schema_version_has_clear_error(self):
         data = sample_data()
-        data["schema_version"] = 2
+        data["schema_version"] = 3
         with self.assertRaises(W.WatchListError) as ctx:
-            W.load_watch_list(write_json(self.home / "v2.json", data))
+            W.load_watch_list(write_json(self.home / "v3.json", data))
         self.assertIn("schema_version", str(ctx.exception))
+
+    def test_v1_file_reports_version_mismatch_no_dual_read(self):
+        # AC8: v1 旧数据明确报版本不符（不做 v1 双读）
+        data = sample_data()
+        data["schema_version"] = 1
+        with self.assertRaises(W.WatchListError) as ctx:
+            W.load_watch_list(write_json(self.home / "v1.json", data))
+        self.assertIn("schema_version", str(ctx.exception))
+        self.assertIn("需 2", str(ctx.exception))
+        self.assertIn("不做 v1 双读", str(ctx.exception))
 
     def test_missing_field_has_clear_error(self):
         data = sample_data()
@@ -300,6 +368,168 @@ class LoadTest(HomeMixin, unittest.TestCase):
             W.load_watch_list(write_json(self.home / "bad-to.json", data))
         self.assertIn("relations[0]", str(ctx.exception))
         self.assertIn("to", str(ctx.exception))
+
+
+class QueueValidationTest(HomeMixin, unittest.TestCase):
+    """AC6 / AC7 / AC9: queue[] v2 校验（必填/枚举/ref/不变量）。"""
+
+    def _load(self, data: dict):
+        return W.load_watch_list(write_json(self.home / "q.json", data))
+
+    def _assert_err(self, data: dict, needle: str):
+        with self.assertRaises(W.WatchListError) as ctx:
+            self._load(data)
+        self.assertIn(needle, str(ctx.exception))
+        return str(ctx.exception)
+
+    def test_missing_top_level_queue_or_actions_is_error(self):
+        for key in ("queue", "actions", "meta", "items", "relations"):
+            data = sample_data()
+            del data[key]
+            self._assert_err(data, f"缺 {key}")
+
+    def test_queue_required_fields(self):
+        for field in ("key", "ref", "state", "ws", "mode", "updated_at"):
+            data = sample_data()
+            del data["queue"][0][field]
+            msg = self._assert_err(data, field)
+            self.assertIn("queue[0]", msg)
+
+    def test_queue_empty_list_is_legal(self):
+        data = sample_data()
+        data["queue"] = []
+        self.assertEqual([], self._load(data)["queue"])
+
+    def test_queue_state_enum(self):
+        data = sample_data()
+        data["queue"][0]["state"] = "running"
+        self._assert_err(data, "state")
+
+    def test_queue_mode_enum(self):
+        data = sample_data()
+        data["queue"][0]["mode"] = "both"
+        self._assert_err(data, "mode")
+
+    def test_queue_invalid_ref(self):
+        data = sample_data()
+        data["queue"][0]["ref"] = "not-a-ref"
+        self._assert_err(data, "ref")
+
+    def test_blocked_requires_non_empty_note(self):
+        for note in (None, "", "   "):
+            data = sample_data()
+            if note is None:
+                del data["queue"][2]["note"]
+            else:
+                data["queue"][2]["note"] = note
+            self._assert_err(data, "blocked")
+
+    def test_same_ws_two_active_is_error(self):
+        data = sample_data()
+        extra = dict(data["queue"][0])
+        extra["key"] = "t1b"
+        data["queue"].append(extra)
+        msg = self._assert_err(data, "active")
+        self.assertIn("wfa", msg)
+
+    def test_different_ws_two_active_is_legal(self):
+        data = sample_data()
+        extra = dict(data["queue"][0])
+        extra["key"] = "t1b"
+        extra["ws"] = "wfb"
+        data["queue"].append(extra)
+        self.assertEqual(4, len(self._load(data)["queue"]))
+
+    def test_optional_tracker_and_note_must_be_strings(self):
+        data = sample_data()
+        data["queue"][0]["tracker"] = 123
+        self._assert_err(data, "tracker")
+        data = sample_data()
+        data["queue"][0]["note"] = ["x"]
+        self._assert_err(data, "note")
+
+
+class ActionsValidationTest(HomeMixin, unittest.TestCase):
+    """AC6 / AC7: actions[] 基础字段 + 按动作类型条件必填 + sha 格式。"""
+
+    def _load(self, data: dict):
+        return W.load_watch_list(write_json(self.home / "a.json", data))
+
+    def _assert_err(self, data: dict, needle: str):
+        with self.assertRaises(W.WatchListError) as ctx:
+            self._load(data)
+        self.assertIn(needle, str(ctx.exception))
+        return str(ctx.exception)
+
+    def test_three_action_types_legal(self):
+        self.assertEqual(3, len(self._load(sample_data())["actions"]))
+
+    def test_base_fields_required(self):
+        for field in ("at", "action", "ref", "basis"):
+            data = sample_data()
+            del data["actions"][0][field]
+            msg = self._assert_err(data, field)
+            self.assertIn("actions[0]", msg)
+
+    def test_action_enum(self):
+        data = sample_data()
+        data["actions"][0]["action"] = "push"
+        self._assert_err(data, "action")
+
+    def test_action_ref_invalid(self):
+        data = sample_data()
+        data["actions"][0]["ref"] = "bogus"
+        self._assert_err(data, "ref")
+
+    def test_merge_requires_sha_verdict_ci(self):
+        for field in ("sha", "verdict_path", "ci_run"):
+            data = sample_data()
+            del data["actions"][0][field]
+            msg = self._assert_err(data, "merge")
+            self.assertIn(field, msg)
+
+    def test_rerun_requires_sha_and_ci_verdict_optional(self):
+        for field in ("sha", "ci_run"):
+            data = sample_data()
+            del data["actions"][2][field]
+            msg = self._assert_err(data, "rerun")
+            self.assertIn(field, msg)
+        data = sample_data()
+        del data["actions"][2]["verdict_path"]
+        self.assertEqual(3, len(self._load(data)["actions"]))
+
+    def test_close_base_fields_only_legal(self):
+        data = sample_data()
+        data["actions"][1] = {
+            "at": "2026-12-20T00:00:00Z",
+            "action": "close",
+            "ref": "issue:301",
+            "basis": "已修",
+        }
+        self.assertEqual(3, len(self._load(data)["actions"]))
+
+    def test_sha_format_when_non_empty(self):
+        for bad in ("abc", "zzzzzzz", "a" * 41, "abc 1234"):
+            data = sample_data()
+            data["actions"][0]["sha"] = bad
+            self._assert_err(data, "sha")
+        data = sample_data()
+        data["actions"][0]["sha"] = "A" * 40
+        self.assertEqual(3, len(self._load(data)["actions"]))
+
+    def test_close_empty_sha_legal_but_invalid_nonempty_sha_error(self):
+        data = sample_data()
+        data["actions"][1]["sha"] = "bad"
+        self._assert_err(data, "sha")
+        data = sample_data()
+        data["actions"][1]["sha"] = "abc1234"
+        self.assertEqual(3, len(self._load(data)["actions"]))
+
+    def test_actions_empty_list_is_legal(self):
+        data = sample_data()
+        data["actions"] = []
+        self.assertEqual([], self._load(data)["actions"])
+
 
 
 class RenderTest(unittest.TestCase):
@@ -580,6 +810,31 @@ class CliTest(HomeMixin, unittest.TestCase):
         self.assertIn("schema_version", result.output)
         self.assertNotIn("Traceback", result.output)
         self.assertEqual(before, (canonical.read_bytes(), old_md.read_bytes(), bad.read_bytes()))
+
+    def test_check_file_v2_candidate_missing_queue_fails_cleanly(self):
+        # AC7 / 迁移候选: 缺 queue 的候选文件校验失败, 原数据/旧 md 保持原样
+        canonical = write_json(self.canonical(), sample_data())
+        old_md = self.canonical().parent / "watch-list.md"
+        old_md.write_text("old", encoding="utf-8")
+        cand = sample_data()
+        del cand["queue"]
+        candidate = write_json(self.home / "candidate.json", cand)
+        before = (canonical.read_bytes(), old_md.read_bytes(), candidate.read_bytes())
+        result = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(candidate)])
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("queue", result.output)
+        self.assertNotIn("Traceback", result.output)
+        self.assertEqual(before, (canonical.read_bytes(), old_md.read_bytes(), candidate.read_bytes()))
+
+    def test_check_file_v1_old_data_reports_version_mismatch(self):
+        # AC8: v1 旧数据经 check --file 明确报版本不符
+        v1 = sample_data()
+        v1["schema_version"] = 1
+        candidate = write_json(self.home / "v1.json", v1)
+        result = self.runner.invoke(C.app, ["watch-list", "check", "--file", str(candidate)])
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn("schema_version", result.output)
+        self.assertNotIn("Traceback", result.output)
 
     def test_check_slug_and_file_are_mutually_exclusive(self):
         with (

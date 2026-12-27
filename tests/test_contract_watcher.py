@@ -1,4 +1,4 @@
-"""守护: watcher 辅助角色与滚动 watch-list 契约（issue #33）。
+"""守护: orchestrator（旧名 watcher 兼容别名）辅助角色、watch-list/queue/actions 契约（issue #33 / #41）。
 
 对应 spec `wey-20261219144804-01` AC1-AC15。一条约束一个断言，锚点用短语不复制整句
 （合法微调措辞不应转红，删条款/改语义必须转红）。只查文档措辞与角色注册，不解析语义：
@@ -38,61 +38,61 @@ class WatcherDocPresenceTest(unittest.TestCase):
     """AC7: watcher 角色文档为唯一定义处，且被契约索引。"""
 
     def test_doc_exists(self):
-        self.assertTrue((ROLES / "watcher.md").is_file(), "缺 roles/watcher.md 定义处")
+        self.assertTrue((ROLES / "orchestrator.md").is_file(), "缺 roles/orchestrator.md 定义处")
 
     def test_doc_marks_numeric_single_authority(self):
-        self.assertIn("唯一定义处", _read("watcher.md"))
+        self.assertIn("唯一定义处", _read("orchestrator.md"))
 
     def test_contract_indexes_watcher_aux_role(self):
         sec1 = _section(_read("CONTRACT.md"), "## 1. ")
         self.assertIn("辅助角色", sec1)
-        self.assertIn("| watcher |", sec1, "CONTRACT §1 辅助角色表缺 watcher 行")
+        self.assertIn("| orchestrator |", sec1, "CONTRACT §1 辅助角色表缺 orchestrator 行")
 
 
 class WatcherRoleBoundaryTest(unittest.TestCase):
     """FR1-FR4 / AC1 / AC8 / AC9: 只读边界、逐次授权、不执行治理、外部文本只作数据。"""
 
     def test_no_dispatch_no_review_no_standby(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("不接分派", doc)
         self.assertIn("无 standby 握手", doc)
 
     def test_no_verdict(self):
-        self.assertIn("不出 `approve`/`revise`", _read("watcher.md"))
+        self.assertIn("不出 `approve`/`revise`", _read("orchestrator.md"))
 
     def test_no_context_governance_action(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("不执行上下文治理", doc)
         self.assertIn("不发起任何治理动作", doc)
 
     def test_in_process_auto_governance_not_exempted(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("不豁免其进程内自动治理机制", doc)
 
     def test_external_write_requires_per_action_authorization(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("逐次授权", doc)
         self.assertIn("不泛化", doc)
 
     def test_external_text_is_data_only(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("单行化", doc)
         self.assertIn("当数据看", doc)
 
     def test_outbound_requires_explicit_full_name(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("显式全名", doc)
         self.assertIn("不猜对端", doc)
         self.assertIn("省略 peer 即报错", doc)
 
     def test_silent_identity_and_taken_name_refusal(self):
-        doc = _read("watcher.md")
-        self.assertIn("<ws-slug>-watcher", doc)
+        doc = _read("orchestrator.md")
+        self.assertIn("<ws-slug>-orchestrator", doc)
         self.assertIn("不发上线消息", doc)
         self.assertIn("不顶替", doc)
 
     def test_loader_rejects_peer_argument(self):
-        doc = _read("watcher.md")
+        doc = _read("orchestrator.md")
         self.assertIn("仅角色名", doc)
         self.assertIn("不接 peer 参数", doc)
 
@@ -104,7 +104,7 @@ class WatcherTickExceptionTest(unittest.TestCase):
     """FR5 / AC10 / AC12: 轮询禁令窄例外（两读项、数值、触发源、禁项）。"""
 
     def setUp(self):
-        self.doc = _read("watcher.md")
+        self.doc = _read("orchestrator.md")
 
     def test_only_two_read_items(self):
         self.assertIn("只许两项读取", self.doc)
@@ -140,7 +140,7 @@ class WatcherTickExceptionTest(unittest.TestCase):
     def test_contract_points_to_definition_without_numbers(self):
         contract = _read("CONTRACT.md")
         sec7 = _section(contract, "## 7. ")
-        self.assertIn("watcher.md", sec7)
+        self.assertIn("orchestrator.md", sec7)
         self.assertIn("定义处", sec7)
         for num in ("≥30 分钟", "72 小时", "20 条"):
             self.assertNotIn(num, contract, "CONTRACT 复制了 watcher.md 定义处的数值: %s" % num)
@@ -150,7 +150,7 @@ class WatcherWatchListTest(unittest.TestCase):
     """FR6-FR8 / AC2 / AC3 / AC11 / AC13 / AC14: watch-list 路径、派生、滚动、降级、bootstrap。"""
 
     def setUp(self):
-        self.doc = _read("watcher.md")
+        self.doc = _read("orchestrator.md")
 
     def test_persist_path_outside_repo_and_session(self):
         self.assertIn("~/.config/coherd/watch/<repo-slug>/watch-list.json", self.doc)
@@ -216,21 +216,24 @@ class WatcherWatchListTest(unittest.TestCase):
     def test_contract_s12_watch_metadata_row(self):
         sec12 = _section(_read("CONTRACT.md"), "## 12. ")
         self.assertIn("watch/**", sec12)
-        self.assertIn("watcher 直接写", sec12)
+        self.assertIn("orchestrator 直接写", sec12)
 
     def test_contract_s5_whitelist_row(self):
         sec5 = _section(_read("CONTRACT.md"), "## 5. ")
-        self.assertIn("| watcher |", sec5)
+        self.assertIn("| orchestrator |", sec5)
+        # R1: §5 禁止列不得出现「改队列」裸条（与允许列 queue[] 矛盾）
+        self.assertNotIn("；改队列（", sec5)
+        self.assertIn("非本角色入口改队列", sec5)
 
 
 class WatcherJsonDataContractTest(unittest.TestCase):
     """watch-list JSON 契约：一条约束一个断言，锚点用短语（不得整句复制）。"""
 
     def setUp(self):
-        self.doc = _read("watcher.md")
+        self.doc = _read("orchestrator.md")
 
     def test_schema_version_and_json_shape(self):
-        self.assertIn("schema_version: 1", self.doc)
+        self.assertIn("schema_version: 2", self.doc)
         for key in ("`meta`", "`items[]`", "`relations[]`"):
             self.assertIn(key, self.doc)
 
@@ -294,7 +297,8 @@ class WatcherJsonDataContractTest(unittest.TestCase):
 
     def test_migration_order_check_then_replace_then_bak(self):
         self.assertIn("`coherd watch-list check --file <候选路径>`", self.doc)
-        self.assertIn("旧 markdown 改名 `.bak` 留底", self.doc)
+        self.assertIn("改名 `.bak` 留底", self.doc)
+        self.assertNotIn("旧 markdown 改名", self.doc)
 
     def test_migration_failure_preserves_both_files(self):
         self.assertIn("保持原样", self.doc)
@@ -313,29 +317,39 @@ class WatcherJsonDataContractTest(unittest.TestCase):
 class WatcherRegistrationGuardTest(unittest.TestCase):
     """FR2 / FR9 / FR10 / AC4 / AC6 / AC7: 角色注册、安装、加载器、文档同步。"""
 
-    def test_contract_roles_contains_watcher(self):
-        self.assertIn("watcher", P.CONTRACT_ROLES)
+    def test_contract_roles_contains_orchestrator_and_alias(self):
+        self.assertIn("orchestrator", P.CONTRACT_ROLES)
+        self.assertIn("watcher", P.CONTRACT_ROLES)  # 兼容别名保留
 
     def test_simple_peer_map_not_extended(self):
+        self.assertNotIn("orchestrator", P.SIMPLE_PEER)
         self.assertNotIn("watcher", P.SIMPLE_PEER)
 
-    def test_install_syncs_watcher_doc(self):
-        self.assertIn('"watcher"', (REPO / "install.sh").read_text(encoding="utf-8"))
+    def test_install_syncs_orchestrator_doc(self):
+        doc = (REPO / "install.sh").read_text(encoding="utf-8")
+        self.assertIn('"orchestrator"', doc)
+        # 旧 watcher.md 不再分发, 已装副本移为 .bak 清理
+        self.assertIn("watcher.md.bak", doc)
 
-    def test_skill_lists_watcher(self):
-        self.assertIn("watcher", _read_path(REPO / "skills" / "coherd" / "SKILL.md"))
+    def test_skill_lists_orchestrator_and_alias(self):
+        doc = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
+        self.assertIn("orchestrator", doc)
+        self.assertIn("watcher", doc)
 
     def test_readme_lists_watcher(self):
-        self.assertIn("roles/watcher.md", _read_path(REPO / "README.md"))
+        self.assertIn("roles/orchestrator.md", _read_path(REPO / "README.md"))
 
     def test_agents_lists_watcher_if_present(self):
         # AGENTS.md 被 .gitignore 排除（本机私有），干净 checkout 无此文件 → 缺失即跳过
         agents = REPO / "AGENTS.md"
         if not agents.is_file():
             self.skipTest("AGENTS.md 不存在（gitignored 本机文件），跳过")
-        self.assertIn("watcher.md", _read_path(agents))
+        self.assertIn("orchestrator.md", _read_path(agents))
 
-    def test_runtime_marks_and_derives_watcher(self):
+    def test_runtime_marks_and_derives_orchestrator_and_alias(self):
+        self.assertEqual(P.derive_role("w9-orchestrator", "w9"), "orchestrator")
+        self.assertEqual(P.derive_role("w9-orchestrator-2", "w9"), "orchestrator")
+        # 旧名 watcher 仍可解析（兼容别名）
         self.assertEqual(P.derive_role("w9-watcher", "w9"), "watcher")
 
 
@@ -372,13 +386,27 @@ class WatcherMarkerInjectionTest(unittest.TestCase):
             [("w9-coordinator", "[watcher|feedback]: m")], self._sent("feedback")
         )
 
+    def test_orchestrator_marker_injected(self):
+        sent: list[tuple[str, str]] = []
+        P.run(
+            "w9-coordinator",
+            "m",
+            ws="w9",
+            role="w9-orchestrator-2",
+            log_path=Path(self._tmp.name) / "events.log",
+            sender=lambda p, m: sent.append((p, m)) or True,
+            peer_list_fn=lambda: None,
+            msg_type="feedback",
+        )
+        self.assertEqual([("w9-coordinator", "[orchestrator#2|feedback]: m")], sent)
+
 
 
 class WatcherIssue37Test(unittest.TestCase):
     """issue #37: 两读上限限集群侧、上下文读数方式、SCP 仓库标识、字段与冷却持久化。"""
 
     def setUp(self):
-        self.doc = _read("watcher.md")
+        self.doc = _read("orchestrator.md")
 
     def test_two_read_cap_is_cluster_side_only(self):
         self.assertIn("集群侧只许两项读取", self.doc)
@@ -423,7 +451,7 @@ class WatcherIssue38Test(unittest.TestCase):
     """issue #38: 冷却字段形态统一、最小间隔措辞、本地路径型 remote 归类。"""
 
     def setUp(self):
-        self.doc = _read("watcher.md")
+        self.doc = _read("orchestrator.md")
 
     def test_cooldown_field_form_is_unified(self):
         self.assertIn('{ "<peer>": "<时间>" }', self.doc)
@@ -441,6 +469,287 @@ class WatcherIssue38Test(unittest.TestCase):
         self.assertIn("本地路径型", self.doc)
         self.assertIn("/srv/git/Team/Repo.git", self.doc)
         self.assertIn("`team__repo`", self.doc)
+
+
+
+class OrchestratorAuthorityTest(unittest.TestCase):
+    """FR1 / AC3 / AC4: 单一权威分层、开票限权、分派权唯一归属、队列写入口唯一。"""
+
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+        self.contract = _read("CONTRACT.md")
+
+    def test_opening_message_is_limited(self):
+        for anchor in ("ref", "位次", "一句目标", "用户原话约束"):
+            self.assertIn(anchor, self.doc)
+        self.assertIn("禁止携带 DoD、边界、白名单、实现路径或任何 4 字段", self.doc)
+        self.assertIn("禁用「分派」二字", self.doc)
+        # CONTRACT 也写明限权
+        self.assertIn("开票限权", self.contract)
+        self.assertIn("禁用「分派」二字", self.contract)
+
+    def test_4field_authority_belongs_to_facilitator_only(self):
+        self.assertIn("4 字段分派唯一归属", self.contract)
+        self.assertIn("orchestrator 永不发 4 字段", self.contract)
+        self.assertIn("orchestrator 永不发 4 字段", self.doc)
+        self.assertIn("只到 led", self.contract)
+        self.assertIn("只到 led", self.doc)
+
+    def test_orchestrator_does_not_pick_executor_instance(self):
+        self.assertIn("不得指定票内 executor 实例", self.doc)
+
+    def test_queue_write_entry_is_unique(self):
+        self.assertIn("队列写入入口唯一", self.doc)
+        self.assertIn("不得自改队列", self.doc)
+        self.assertIn("附用户原话", self.doc)
+        for whose in ("coordinator.md", "led.md", "CONTRACT-simple.md"):
+            self.assertIn("不得自改队列", _read(whose), whose)
+
+    def test_ticket_close_signal_only_from_tick(self):
+        self.assertIn("票闭环唯一信号源", self.doc)
+        self.assertIn("禁止协调者交付后向 orchestrator 补发完工消息", self.doc)
+        self.assertIn("禁止协调者交付后向 orchestrator 补发完工消息", self.contract)
+        self.assertIn("交付后严禁向 orchestrator 补发完工消息", _read("coordinator.md"))
+        self.assertIn("交付后严禁向 orchestrator 补发完工消息", _read("led.md"))
+
+
+class OrchestratorAuthorizationTierTest(unittest.TestCase):
+    """FR3 / AC5: 常设/逐次授权分级、硬前置、黑名单与审计落点。"""
+
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+
+    def test_tier_names_and_baseline(self):
+        self.assertIn("常设授权", self.doc)
+        self.assertIn("逐次授权", self.doc)
+        self.assertIn("逐次授权", _read("CONTRACT.md"))
+
+    def test_merge_hard_preconditions(self):
+        for anchor in (
+            "同一提交",
+            "三角色模式 reviewer 的 `approve` 结论文件",
+            "不算独立结论",
+            "黑名单路径",
+            "无合并冲突",
+            "判不准即逐次",
+            "禁止本地推送或任何强制推送",
+        ):
+            self.assertIn(anchor, self.doc)
+
+    def test_per_action_items(self):
+        for anchor in (
+            "admin 绕过 CI 合并",
+            "修改 ADR 结论或口径",
+            "冻结 / 解冻流程",
+            "公开建 issue",
+            "修改 issue 标题 / 正文 / 标签",
+        ):
+            self.assertIn(anchor, self.doc)
+
+    def test_close_and_rerun_scope(self):
+        self.assertIn("仅限关联 PR 已合并", self.doc)
+        self.assertIn("仅限**本仓 PR**", self.doc)
+        self.assertIn("外部 fork", self.doc)
+
+    def test_actions_audit_not_event_log(self):
+        self.assertIn("`actions[]`", self.doc)
+        self.assertIn("不得只写会话事件日志或备注", self.doc)
+
+    def test_verdict_readonly(self):
+        self.assertIn("仅允许**只读**校验", self.doc)
+        self.assertIn("不产出、不修改", self.doc)
+
+
+class OrchestratorBoundaryGovernanceTest(unittest.TestCase):
+    """FR5 / AC13: 边界清单与治理口径（尾部附观察、不执行治理动作、不用于活性判定）。"""
+
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+        self.contract = _read("CONTRACT.md")
+
+    def test_boundary_list(self):
+        for anchor in (
+            "不写 spec/plan",
+            "不改任务记录、不开 tracker",
+            "不产出/不修改审查结论",
+            "不接分派、不执行分派",
+            "watch-list / 队列 / 动作字段仅 orchestrator 写",
+        ):
+            self.assertIn(anchor, self.doc)
+        self.assertIn("orchestrator 不参与审查", self.contract)
+
+    def test_governance_observation_only(self):
+        for anchor in (
+            "尾部附一行上下文占用观察",
+            "本地记录",
+            "不得用于活性判定",
+            "不执行任何压缩 / 治理动作",
+        ):
+            self.assertIn(anchor, self.doc)
+        for anchor in (
+            "尾部附一行上下文占用观察",
+            "不执行任何压缩/治理动作",
+            "不得用于活性判定",
+        ):
+            self.assertIn(anchor, self.contract)
+
+    def test_contract_simple_carries_orchestrator_interface(self):
+        doc = _read("CONTRACT-simple.md")
+        self.assertIn("orchestrator", doc)
+        self.assertIn("常设合并", doc)
+        self.assertIn("orchestrator → led", doc)
+
+
+class QueueDataContractV2Test(unittest.TestCase):
+    """FR4 / AC6 / AC7 / AC8 / AC9: schema v2、queue[]、actions[] 条件必填、一次性迁移。"""
+
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+
+    def test_schema_v2_top_level_required(self):
+        self.assertIn("schema_version: 2", self.doc)
+        for key in ("`queue[]`", "`actions[]`", "`meta`", "`items[]`", "`relations[]`"):
+            self.assertIn(key, self.doc)
+        self.assertIn("缺字段即校验报错", self.doc)
+
+    def test_queue_fields_and_states(self):
+        for field in ("`key`", "`ref`", "`state`", "`ws`", "`mode`", "`tracker`", "`note`", "`updated_at`"):
+            self.assertIn(field, self.doc)
+        for st in ("queued", "active", "blocked", "done"):
+            self.assertIn(st, self.doc)
+        for mode in ("tri", "simple"):
+            self.assertIn(mode, self.doc)
+
+    def test_queue_invariants(self):
+        self.assertIn("优先级 = 数组顺序", self.doc)
+        self.assertIn("同一 `ws` 同时至多 1 个 `active`", self.doc)
+        self.assertIn("`blocked` 必须带非空 `note`", self.doc)
+
+    def test_tracker_is_pointer_only(self):
+        self.assertIn("只存标识，不复制任务进度/状态", self.doc)
+        self.assertIn("票进度只读任务进度列表", self.doc)
+
+    def test_actions_conditional_fields(self):
+        self.assertIn("`at`", self.doc)
+        self.assertIn("`basis`", self.doc)
+        self.assertIn("`merge`", self.doc)
+        self.assertIn("`verdict_path`", self.doc)
+        self.assertIn("`ci_run`", self.doc)
+        self.assertIn("`rerun`", self.doc)
+        self.assertIn("7–40 位十六进制", self.doc)
+
+    def test_v1_not_read_and_one_time_migration(self):
+        self.assertIn("不做 v1 双读", self.doc)
+        self.assertIn("一次性迁移", self.doc)
+
+
+class OrchestratorAliasLoaderTest(unittest.TestCase):
+    """FR2 / AC2 / AC10: 加载说明含主角色/别名/弃用提示/同一文档；身份解析支持编号。"""
+
+    def setUp(self):
+        self.skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
+
+    def test_skill_role_alias_and_deprecation(self):
+        self.assertIn("orchestrator", self.skill)
+        self.assertIn("兼容别名", self.skill)
+        self.assertIn("弃用提示", self.skill)
+        self.assertIn("同一份", self.skill)
+        self.assertIn("orchestrator.md", self.skill)
+        self.assertIn("-orchestrator", self.skill)
+
+    def test_no_legacy_watcher_role_doc(self):
+        self.assertFalse((ROLES / "watcher.md").exists(), "旧名 watcher.md 主文件应已删除")
+        self.assertTrue((ROLES / "orchestrator.md").is_file())
+
+    def test_main_narrative_uses_orchestrator(self):
+        for name in ("orchestrator.md", "CONTRACT.md", "CONTRACT-simple.md", "coordinator.md", "led.md"):
+            for lineno, line in enumerate(_read(name).splitlines(), 1):
+                if "watcher" in line:
+                    self.assertTrue(
+                        any(k in line for k in ("别名", "旧", "兼容", "升格")),
+                        f"{name}:{lineno} 旧名 watcher 未标为别名/历史: {line}",
+                    )
+
+    def test_install_role_docs_match_roles_dir(self):
+        # AC12: install.sh 的 ROLE_DOCS 与 roles/ 角色文档全集一致（旧 watcher.md 不在分发面）
+        import re
+
+        install = (REPO / "install.sh").read_text(encoding="utf-8")
+        m = re.search(r'^ROLE_DOCS=\(([^)]*)\)', install, re.M)
+        self.assertIsNotNone(m, "install.sh 缺 ROLE_DOCS")
+        listed = set(re.findall(r'"([^"]+)"', m.group(1)))
+        actual = {
+            f.stem
+            for f in ROLES.glob("*.md")
+            if f.name not in ("CONTRACT.md", "CONTRACT-simple.md")
+        }
+        self.assertEqual(listed, actual)
+        self.assertIn("orchestrator", listed)
+        self.assertNotIn("watcher", listed)
+
+    def test_identity_parse_handles_orchestrator_and_alias(self):
+        from coherd.push import parse_agent_name
+
+        i = parse_agent_name("w9-orchestrator-2", "w9")
+        self.assertEqual((i.role, i.index), ("orchestrator", 2))
+        self.assertEqual(parse_agent_name("w9-orchestrator", "w9").role, "orchestrator")
+        # 旧名 watcher 仍可解析
+        self.assertEqual(parse_agent_name("w9-watcher", "w9").role, "watcher")
+
+
+class ConstraintReverseInjectionTest(unittest.TestCase):
+    """AC11: 新约束有断言；删除/篡改关键约束的夹具会失败（反向注入）。"""
+
+    @staticmethod
+    def _opening_limit_ok(text: str) -> bool:
+        return "禁用「分派」二字" in text and "禁止携带 DoD、边界、白名单、实现路径或任何 4 字段" in text
+
+    @staticmethod
+    def _merge_precondition_ok(text: str) -> bool:
+        return all(k in text for k in ("同一提交", "不算独立结论", "黑名单路径", "判不准即逐次"))
+
+    @staticmethod
+    def _queue_invariant_ok(text: str) -> bool:
+        return "同一 `ws` 同时至多 1 个 `active`" in text and "`blocked` 必须带非空 `note`" in text
+
+    @staticmethod
+    def _boundary_ok(text: str) -> bool:
+        return "不写 spec/plan" in text and "不产出/不修改审查结论" in text
+
+    @staticmethod
+    def _alias_ok(skill: str) -> bool:
+        return all(k in skill for k in ("orchestrator", "兼容别名", "弃用提示", "同一份"))
+
+    def test_opening_limit_guard_detects_removal(self):
+        doc = _read("orchestrator.md")
+        self.assertTrue(self._opening_limit_ok(doc))
+        self.assertFalse(self._opening_limit_ok(doc.replace("禁用「分派」二字", "")))
+
+    def test_merge_precondition_guard_detects_removal(self):
+        doc = _read("orchestrator.md")
+        self.assertTrue(self._merge_precondition_ok(doc))
+        self.assertFalse(self._merge_precondition_ok(doc.replace("不算独立结论", "")))
+        self.assertFalse(self._merge_precondition_ok(doc.replace("黑名单路径", "")))
+
+    def test_queue_invariant_guard_detects_removal(self):
+        doc = _read("orchestrator.md")
+        self.assertTrue(self._queue_invariant_ok(doc))
+        self.assertFalse(self._queue_invariant_ok(doc.replace("`blocked` 必须带非空 `note`", "")))
+
+    def test_boundary_guard_detects_removal(self):
+        doc = _read("orchestrator.md")
+        self.assertTrue(self._boundary_ok(doc))
+        self.assertFalse(self._boundary_ok(doc.replace("不写 spec/plan", "")))
+
+    def test_alias_guard_detects_removal(self):
+        skill = _read_path(REPO / "skills" / "coherd" / "SKILL.md")
+        self.assertTrue(self._alias_ok(skill))
+        self.assertFalse(self._alias_ok(skill.replace("弃用提示", "")))
+
+    def test_governance_guard_detects_removal(self):
+        contract = _read("CONTRACT.md")
+        self.assertIn("尾部附一行上下文占用观察", contract)
+        self.assertNotIn("尾部附一行上下文占用观察", contract.replace("尾部附一行上下文占用观察", ""))
 
 
 class MainGuardPlacementTest(unittest.TestCase):

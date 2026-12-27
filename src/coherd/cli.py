@@ -39,7 +39,7 @@ task_app = typer.Typer(
 app.add_typer(task_app, name="task")
 
 watch_list_app = typer.Typer(
-    help="watch-list 只读查看（数据契约见 roles/watcher.md）", no_args_is_help=True
+    help="watch-list 只读查看（数据契约见 roles/orchestrator.md）", no_args_is_help=True
 )
 app.add_typer(watch_list_app, name="watch-list")
 

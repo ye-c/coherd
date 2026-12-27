@@ -49,7 +49,7 @@ COMPACT_POLL_INTERVAL_S = 0.2
 COMPACT_CONFIRM_GRACE_S = 0.3
 
 # 角色词汇（用于把重载模板里的 <role> 替换为对端实际角色名）
-ROLE_WORDS = ("coordinator", "executor", "reviewer", "libero", "watcher", "led", "dev")
+ROLE_WORDS = ("coordinator", "executor", "reviewer", "libero", "orchestrator", "watcher", "led", "dev")
 
 
 def role_of(peer_agent: str | None) -> str | None:

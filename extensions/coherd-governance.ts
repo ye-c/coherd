@@ -25,6 +25,7 @@ export const CONTRACT_ROLES = [
   "executor",
   "reviewer",
   "libero",
+  "orchestrator",
   "watcher",
   "led",
   "dev",

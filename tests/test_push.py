@@ -587,7 +587,7 @@ class SimplePeerDefaultTest(EnvMixin, unittest.TestCase):
 
 
 class WatcherRoleTest(EnvMixin, unittest.TestCase):
-    """watcher 为合法协作角色（AC4/AC15）：标记注入 + 角色派生 + 省略 peer 报错不猜对端。"""
+    """orchestrator 为合法协作角色、watcher 为兼容别名（AC4/AC15）：标记注入 + 角色派生 + 省略 peer 报错不猜对端。"""
 
     def _sent(self, role: str, peer_agent: str | None, msg_type: str):
         sent: list[tuple[str, str]] = []
@@ -617,6 +617,18 @@ class WatcherRoleTest(EnvMixin, unittest.TestCase):
 
     def test_watcher_role_derived_from_agent_name(self):
         self.assertEqual(P.derive_role("w9-watcher", "w9"), "watcher")
+
+    def test_orchestrator_marker_and_role(self):
+        r, sent = self._sent("w9-orchestrator", "w9-coordinator", "feedback")
+        self.assertEqual([("w9-coordinator", "[orchestrator|feedback]: m")], sent)
+        self.assertEqual(r["from"], "orchestrator")
+        r2, sent2 = self._sent("w9-orchestrator-2", "w9-coordinator", "notify")
+        self.assertEqual([("w9-coordinator", "[orchestrator#2|notify]: m")], sent2)
+        self.assertEqual(r2["from"], "orchestrator")
+
+    def test_orchestrator_role_derived_from_agent_name(self):
+        self.assertEqual(P.derive_role("w9-orchestrator", "w9"), "orchestrator")
+        self.assertEqual(P.derive_role("w9-orchestrator-2", "w9"), "orchestrator")
 
     def test_watcher_without_peer_raises_no_guess(self):
         path, cleanup = _tmp_log()

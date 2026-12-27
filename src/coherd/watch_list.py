@@ -1,6 +1,6 @@
 """watch-list 数据加载、只读 HTML 渲染与缓存写入（纯标准库）。
 
-数据契约唯一定义处是 roles/watcher.md；本模块只消费数据，不写数据文件、不发网络请求。
+数据契约（schema v2）唯一定义处是 roles/orchestrator.md；本模块只消费数据，不写数据文件、不发网络请求。
 展示层无脚本、无外部资源；页面内联行与关系表为事实真值，图仅作补充。
 """
 
@@ -25,6 +25,10 @@ SECTION_LABELS = {
     "done": "近期已完成 (Done)",
 }
 KINDS = ("depends_on", "implements")
+QUEUE_STATES = ("queued", "active", "blocked", "done")
+QUEUE_MODES = ("tri", "simple")
+ACTION_KINDS = ("merge", "close", "rerun")
+SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 # 视觉令牌与组件样式唯一取值源（已审计基线 watch-redesign.css；规则内不得散落色值）。
@@ -216,7 +220,7 @@ def _slug_from_remote(url: str) -> str:
 
 
 def derive_slug(repo_dir: Path) -> str:
-    """按 roles/watcher.md「仓库标识派生规则」推导 slug（含碰撞短哈希）。"""
+    """按 roles/orchestrator.md「仓库标识派生规则」推导 slug（含碰撞短哈希）。"""
     repo = Path(repo_dir).resolve()
     remote = _git_remote(repo)
     if remote:
@@ -287,9 +291,17 @@ def load_watch_list(path: Path) -> dict:
     if not isinstance(data, dict):
         raise WatchListError(f"数据结构不合规: {p}: 顶层须为对象")
     version = data.get("schema_version")
-    if isinstance(version, bool) or version != 1:
-        raise WatchListError(f"schema_version 不符（需 1）: {p}")
-    for key, expected in (("meta", dict), ("items", list), ("relations", list)):
+    if isinstance(version, bool) or version != 2:
+        raise WatchListError(
+            f"schema_version 不符（需 2，不做 v1 双读）: {p} (got {version!r})"
+        )
+    for key, expected in (
+        ("meta", dict),
+        ("items", list),
+        ("relations", list),
+        ("queue", list),
+        ("actions", list),
+    ):
         if key not in data:
             raise WatchListError(f"数据结构不合规: {p}: 缺 {key}")
         if not isinstance(data[key], expected):
@@ -334,7 +346,79 @@ def load_watch_list(path: Path) -> dict:
                 raise WatchListError(f"数据结构不合规: {where}: {key} 非法 ref: {rel[key]!r}")
         if rel["kind"] not in KINDS:
             raise WatchListError(f"数据结构不合规: {where}: kind 须为 depends_on/implements")
+    _validate_queue(p, data["queue"])
+    _validate_actions(p, data["actions"])
     return data
+
+
+def _validate_queue(p: Path, queue: list[dict]) -> None:
+    """queue[] 校验（v2）：必填字段、state/mode 枚举、ref 合法、same-ws 至多 1 active、blocked 必带非空 note。"""
+    active_ws: set[str] = set()
+    for i, item in enumerate(queue):
+        where = f"{p}: queue[{i}]"
+        if not isinstance(item, dict):
+            raise WatchListError(f"数据结构不合规: {where}: 须为对象")
+        for key in ("key", "ref", "state", "ws", "mode", "updated_at"):
+            value = item.get(key)
+            if not isinstance(value, str) or not value:
+                raise WatchListError(f"数据结构不合规: {where}: 缺 {key} 或须为非空字符串")
+        if not _valid_ref(item["ref"]):
+            raise WatchListError(f"数据结构不合规: {where}: ref 非法 ref: {item['ref']!r}")
+        if item["state"] not in QUEUE_STATES:
+            raise WatchListError(
+                f"数据结构不合规: {where}: state 须为 queued/active/blocked/done"
+            )
+        if item["mode"] not in QUEUE_MODES:
+            raise WatchListError(
+                f"数据结构不合规: {where}: mode 须为 tri/simple"
+            )
+        for key in ("tracker", "note"):
+            if key in item and not isinstance(item[key], str):
+                raise WatchListError(f"数据结构不合规: {where}: {key} 须为字符串")
+        if item["state"] == "blocked" and not (item.get("note") or "").strip():
+            raise WatchListError(f"数据结构不合规: {where}: blocked 必带非空 note")
+        if item["state"] == "active":
+            if item["ws"] in active_ws:
+                raise WatchListError(
+                    f"数据结构不合规: {where}: ws={item['ws']} 同时至多 1 个 active"
+                )
+            active_ws.add(item["ws"])
+
+
+def _validate_actions(p: Path, actions: list[dict]) -> None:
+    """actions[] 校验（v2）：基础字段 + 按 action 类型条件必填 + sha 格式。"""
+    required_by_kind = {
+        "merge": ("sha", "verdict_path", "ci_run"),
+        "close": (),
+        "rerun": ("sha", "ci_run"),
+    }
+    for i, a in enumerate(actions):
+        where = f"{p}: actions[{i}]"
+        if not isinstance(a, dict):
+            raise WatchListError(f"数据结构不合规: {where}: 须为对象")
+        for key in ("at", "action", "ref", "basis"):
+            value = a.get(key)
+            if not isinstance(value, str) or not value:
+                raise WatchListError(f"数据结构不合规: {where}: 缺 {key} 或须为非空字符串")
+        if a["action"] not in ACTION_KINDS:
+            raise WatchListError(
+                f"数据结构不合规: {where}: action 须为 merge/close/rerun"
+            )
+        if not _valid_ref(a["ref"]):
+            raise WatchListError(f"数据结构不合规: {where}: ref 非法 ref: {a['ref']!r}")
+        for key in ("sha", "verdict_path", "ci_run"):
+            if key in a and not isinstance(a[key], str):
+                raise WatchListError(f"数据结构不合规: {where}: {key} 须为字符串")
+        for key in required_by_kind[a["action"]]:
+            if not a.get(key, ""):
+                raise WatchListError(
+                    f"数据结构不合规: {where}: action={a['action']} 必填 {key}"
+                )
+        sha = a.get("sha", "")
+        if sha and not SHA_RE.match(sha):
+            raise WatchListError(
+                f"数据结构不合规: {where}: sha 须为 7–40 位十六进制: {sha!r}"
+            )
 
 
 def atomic_write(path: Path, text: str) -> None:

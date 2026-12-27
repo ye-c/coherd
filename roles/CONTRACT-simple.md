@@ -16,6 +16,7 @@
 | 整合交付 coordinator → 用户 | `led` → 用户 |
 | spec/plan 预审 coordinator → reviewer | **led 内部自审（两者同批）**（能力降级，见 §7） |
 | libero 旁路管理（coordinator §8） | simple 模式无 libero 槽位；辅助角色不进本模式 |
+| 队列/优先级/推进（orchestrator） | → `orchestrator`（队列权威不变）；simple 开票**只到 led**，不得直发 dev |
 
 角色名沿用 `${WS_SLUG}-<role>` 约定：`<ws>-led` / `<ws>-dev`（非裸单词）。CLI 按 `${ws}-` 前缀派生 role，不硬编码角色名，故无需新映射表。
 
@@ -27,6 +28,8 @@
 | dev | 执行者 | 实现 led 分派的任务，产出可验证结果；阻塞上报 led。承担全部写操作 |
 
 **角色分离铁律（不变量 I1）**：led 与 dev **必须为两个独立 agent 实例**。同一实例兼任 = 同一推理路径既写码又自审，禁止（`CONTRACT.md` §1）。led 不写码，写/审分离由 led↔dev 两个实例保证——合并 coordinator 与 reviewer 不违背该铁律。
+
+**辅助角色 orchestrator（非槽位，手动加载）**：持该仓库队列状态机/优先级/下一票/推进时机/路由；simple 模式开票**只到 led**（不得直发 dev）；**led 为 facilitator（单票负责人）**：spec/plan、拆票、4 字段分派 dev、审查、整合交付；限权与授权分级以 `CONTRACT.md` §3 与 `orchestrator.md`（定义处）为准。
 
 ## 2. 通信协议与环节→命令映射
 
@@ -46,6 +49,9 @@
 | led 交付 → 用户 | `coherd notify` | 单向 |
 | 审查结论回流 | **不存在** | led 审完直接交付（差异总表） |
 | spec/plan 预审 | **无跨角色消息** | led 自审，spec 与 plan 同批（§7 D9） |
+| orchestrator → led 开票 / 推进 | `coherd feedback` | 期待回执的交接（限权正文：只含 ref + 位次/优先级 + 一句目标 + 用户原话约束） |
+| led → orchestrator 开票回执 / 开工 ack | `coherd notify` | 单向 |
+| orchestrator 向用户汇报 / 逐次授权请求 | `coherd notify` | 单向（只对用户） |
 
 读取能力（`herdr agent read <name>`）见 `CONTRACT.md` §0 `pull` 条——**同一唯一许可处与配额**，本文件不复制授权文字；不作轮询等待、不用于活性判定。
 
@@ -75,6 +81,8 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 ```
 
 - 字段缺失 → dev 先向 led 补齐再动工；模糊分派导致的重复/遗漏由分派方（led）负责。
+- **分派权唯一归属**：4 字段分派唯一归 `led → dev`；**orchestrator 永不发 4 字段**，simple 模式开票**只到 led**，不得直发 dev。
+- **队列写入口唯一**：用户直接向 led 下指令改变队列（新票/插队/取消）时，**led 不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队；票闭环唯一信号源 = orchestrator tick 读任务进度列表，**禁止 led 交付后向 orchestrator 补发完工消息**。
 - **外部事实检索授权**：边界默认不查；需外部事实时 led 在「边界」显式写 `允许检索:<主题>`（可多条）。**未写=默认禁查**；dev 缺事实且未授权 → `coherd notify` 上报 led 代查或追加授权（同 `executor.md` 阻塞节）。授权语义的单权威处是 `CONTRACT.md` §3，本处只对齐入口短语、不复述细节。
 - 分派前 led 把 4 字段落盘 session 平铺 `<id>.task.md`（权威副本，路径与 schema 同 `CONTRACT.md` §3/CLI 数据契约），dev 契约上不可写。
 - **工件四层**：意图澄清 → 规格（What，`<id>.spec.md`，无路径/语言/库名）→ 方案（How，`<id>.plan.md`，与 spec 同标识 1:1，含现状差异 / 架构 / **改动文件白名单** / 迁移回滚）→ 任务。无规格不做方案，无方案不拆票。四键元数据手写：`id` / `kind`（spec 或 plan）/ `created_at`（`%Y-%m-%dT%H:%M:%SZ`）/ `parent_spec`；模板取 `~/.config/coherd/templates/`。tracker `parent_spec` 记 FK。**工件变更归 led**。
@@ -137,6 +145,7 @@ simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须
 - **R3 单点**：led pane 挂 = 集群挂（与三角色模式 coordinator 挂同理，非新增风险）。
 - **R4 用户误用**：用户可能把 led 当"全能 agent"直接让其写码。**led 不写码**（§5，沿 `CONTRACT.md` §5 coordinator 行）。
 - **R5 流程降级**：revise 超限无第三方仲裁（§4）；无 libero 旁路槽位（差异总表）。
+- **R6 simple 自审票不享常设合并**：simple 模式 led 自审**不算独立结论**，不满足 orchestrator 常设合并硬前置（须三角色 reviewer 的 `approve` 结论文件）；该票合并降为**逐次授权**（定义处 `orchestrator.md`）。
 
 ## 8. 不变量
 

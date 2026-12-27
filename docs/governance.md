@@ -24,7 +24,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 
 1. 显式角色源：`COHERD_ROLE`，其次 `HERDR_AGENT_NAME`；
 2. 否则按当前 pane 查 agent 名：`HERDR_PANE_ID` + `HERDR_SOCKET_PATH` 调 herdr `agent.list`（同 `push.py` 末级 fallback）；
-3. 角色解析：去 `<ws>-` 前缀（`HERDR_WORKSPACE_ID` 小写）→ `<role>[-<n>]` → `role ∈ {coordinator, executor, reviewer, libero, watcher, led, dev}`。
+3. 角色解析：去 `<ws>-` 前缀（`HERDR_WORKSPACE_ID` 小写）→ `<role>[-<n>]` → `role` ∈ {coordinator, executor, reviewer, libero, orchestrator, watcher, led, dev}（`orchestrator` 为正式名，`watcher` 保留为兼容别名）。
 
 **显式源优先**：显式角色源（`COHERD_ROLE` / `HERDR_AGENT_NAME`）合法时直接判定，**不查询宿主 socket**；显式源非法时按上列顺序回落下一源；显式源已设但均无法解析 → 返回无法判定，**不回落每事件 socket 查询**（避免非激活会话每回合一次 socket 延迟）。
 
@@ -163,5 +163,5 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 
 - **非 pi / 未安装扩展 / 未激活**：不获得自动自治理，退化到 L2（用户或 coordinator 手动 `coherd compact`）+ L0。外部兜底不得用轮询探测空闲。
 - **双重重载冗余（D9）**：pi 启用扩展时，外部 `coherd compact` 会先让对端压缩，压缩完成事件触发扩展重读；随后命令的第二条兜底重载也到达 → 可能重读两次。**接受**（冗余但无害，最多多一次重读）；不做跨进程去重。
-- **watcher**：watcher 角色不执行任何治理动作；其进程若启用自动自治理扩展，属运行时机制而非 watcher 角色动作（见 `roles/watcher.md`）。
+- **orchestrator**：orchestrator 角色不执行任何治理动作；其进程若启用自动自治理扩展，属运行时机制而非 orchestrator 角色动作（见 `roles/orchestrator.md`）。监控与观察不改动作：推进消息尾部附一行上下文占用观察 + 本地记录，不执行压缩/治理动作，不用于活性判定。
 - **读数滞后**：上下文占用读数是上一次请求的用量，压缩后到下一次请求前不会更新；不得用它验证「刚压完降没降」——压缩是否成功看压缩完成事件，回顶只看压缩后新请求产生的读数。
