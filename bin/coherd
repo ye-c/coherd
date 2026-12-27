@@ -79,6 +79,17 @@ coherd — 从零拉起 herdr 多 agent 协作集群
 布局: 默认横屏; 加 -p 竖屏; 加 -t 每角色独立 tab (含手动 libero / orchestrator tab)
       N≥2 时强制 tabs 布局 (1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero 手动 / N+4 orchestrator 手动)
       simple(-s): led / dev 两 tab (1 led / 2 dev)
+
+子命令 (re-exec 到 venv CLI; 详细帮助: coherd <子命令> --help):
+  task             tracker 管理 (new/list/show/status 任务票据 CRUD)
+  status           peer 状态快照 (name/status/context_pct; 按需只读, 禁轮询)
+  agent status|list  同 status (别名)
+  doctor           按需只读健康检查 (槽位最近活动+stale / blocked / 局限性注记)
+  feedback         向 peer 发期待回执的消息 (分派/交审/退回/漂移回流)
+  notify           向 peer 发单向知会 (上报/ack/开工/交付; 无需回执)
+  diff             改动面白名单核验 (白名单内/他人域/白名单外)
+  compact          会话治理 L2 兜底压缩 (先 /compact 再契约重载)
+  watch-list       watch-list 只读查看/校验/迁移 (open|check|migrate)
 EOF
 }
 
