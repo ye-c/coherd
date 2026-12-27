@@ -33,7 +33,8 @@ from .push import Sender, send_prompt
 RELOAD_MSG = (
     "重新加载 coherd 契约：读 ~/.config/coherd/CONTRACT.md 与你自己角色的 "
     "~/.config/coherd/<role>.md 正文，恢复角色身份与条款记忆；"
-    "读完后即结束本回合待机。本消息只是会话治理重载，不是任务分派。"
+    "读完后继续压缩前的在途动作，确无在途动作时才结束本回合待机。"
+    "本消息只是会话治理重载，不是任务分派。"
 )
 
 # 压缩指令：聚焦提示只决定摘要保留什么，不产生后续动作（见模块 docstring）。

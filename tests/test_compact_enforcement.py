@@ -48,6 +48,11 @@ class ReloadMsgTest(unittest.TestCase):
         self.assertIn("重新加载 coherd 契约", C.RELOAD_MSG)
         self.assertIn("不是任务分派", C.RELOAD_MSG)
 
+    def test_reload_msg_no_unconditional_standby(self):
+        """压缩可能在在途任务中：重载不得无条件要求结束本回合待机。"""
+        self.assertIn("继续压缩前的在途动作", C.RELOAD_MSG)
+        self.assertNotIn("读完后即结束本回合待机", C.RELOAD_MSG)
+
     def test_two_deliveries_order_unchanged(self):
         calls = []
         r = C.run("w9-executor", sender=lambda p, m: calls.append((p, m)) or True)
