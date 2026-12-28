@@ -27,6 +27,12 @@
 | drift / 规约漂移 | executor 发现 plan 的假设不成立（非环境问题）时回传的**需回执**信号（受影响任务 + 现实阻碍 + 待修订假设）；coordinator 必须三选一回应：改规格重派 / 降级替代 / 终止 | §4 |
 | 共享面 / 并行判定 | 见 §3「共享面与并行判定」——本行仅索引，定义与判据正文只在该处 | §3 |
 | 过度设计 / YAGNI | 判定（唯一）：删掉该物后，当前 spec 的验收标准与门禁仍全部满足 → 判过度设计，修法 = 删。三类可指认物仅作候选信号，判定只认上句：① 只有一个实现的抽象；② 无调用方传值的配置项或开关；③ 为假想未来预留的参数 / 钩子 / "for later" 代码。豁免：spec 决策清单（Dn）显式要求预留并附一句理由（为何现在预留 / 何时复核）→ 不算过度设计。定义处；其余文档只引用不复述 | §4 |
+| 三槽集群（tri） | 集群形态词：coordinator + reviewer + executor（N≥2 可扩，N≥2 必产 plan + 共享面冻结 + 强制预审）；能力边界指针 §3 分派与并行判定、`coordinator.md` §6。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/§3 |
+| 四角色完全态 | 集群形态词：三槽集群 + libero（无机器枚举值）；libero 为旁路辅助，不进主链、不入握手、不出 approve/revise、不接 4 字段分派，由 coordinator 独占吸收（指针 §8）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §8 |
+| 双角色集群（simple） | 集群形态词：led + dev（可选 checker、可选 orchestrator）；led 兼拆解 + 审查，独立第二意见按票 checker；自审票不享常设合并（指针 `CONTRACT-simple.md` §7 R6），除 checker 结论 `reviewer` 字段与 `head` 可核。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | `CONTRACT-simple.md` |
+| 全自主完全体 | 集群形态词：orchestrator + 任一主链形态（通常三槽集群，`queue[]` 可混挂 tri/simple 路由）；自主运行模式（§13）唯一承载形态。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §13 |
+
+> **形态词为文档词汇**：只用于讨论集群组合（哪些槽位被加载），不入命令、配置、记录结构或路由枚举——机器词沿用既有 `queue[].mode` 两值 `tri` / `simple`，不添英文别名。与自主运行模式（§13）、单票路由三轴分立，不得混为一谈。
 
 ## 1. 角色职责表
 
@@ -45,6 +51,8 @@
 | libero | 承接用户旁路/辅助需求，不进主循环，被动响应 | `libero.md`（coordinator 侧管理视角见 coordinator.md §8） |
 | orchestrator | 手动加载的辅助角色（队列权威）：持该仓库队列状态机/优先级/下一票/推进时机/路由，向 facilitator 限权开票/推进，按授权分级执行常设平台动作并写 watch-list（`queue[]`/`actions[]`）；不写码、不裁决、不接/不发 4 字段分派、不出 `approve`/`revise`、无 standby 握手。旧名 `watcher` 仅作加载参数级兼容别名 | `orchestrator.md`（数值参数、仓库标识规则与 watch-list/queue/actions 数据契约、授权分级唯一定义处） |
 | checker | simple 模式按需加载的独立辅助审查角色（非槽位、默认离线、单实例） | 定义处 `CONTRACT-simple.md` + `checker.md` |
+
+**集群形态词汇**：三槽集群 / 四角色完全态 / 双角色集群 / 全自主完全体 四词定义见 §0 术语表（纯文档词汇，非配置枚举）。
 
 ## 2. 通信协议
 
@@ -284,7 +292,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 | `git status --porcelain` | 覆盖 | 谁做 |
 | ------ | ------ | ------ |
-| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁、`coherd compact` 会话治理） | 任何槽位直接做，不开票 |
+| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ **一次性运维动作**（切/建分支、push 已审分支、平台侧创建变更请求（PR/MR，限 head = 已审结论 head 的分支）、合并已审 PR、pull、`worktree`、删孤儿锁、`coherd compact` 会话治理） | 任何槽位直接做，不开票 |
 | 命中**仓库**内路径 | 源码、测试、工程配置（`.gitignore` / `pyproject.toml` / CI）、文档、`roles/` 契约 | executor（开票分派） |
 | 只命中 session 协作元数据 | `~/.config/coherd/sessions/**` 下的 spec / plan / tracker / verdict | coordinator / reviewer 直接写 |
 | 只命中 watch-list 观察元数据 | `~/.config/coherd/watch/**` 下的 watch-list（orchestrator 单实例写者，其他角色只读） | orchestrator 直接写 |
@@ -295,3 +303,26 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 - 只读 git 命令带 `GIT_OPTIONAL_LOCKS=0`（§5 锁争用）。
 - **一次性运维动作的界碑**：不产生工作区内容差异。产生了 diff 的动作（改文件、改配置）不属于本类，回到上表按路径归属判。
 - **用户明确指派时不构成角色分离违例**：coordinator 直改仓库文件由用户担审查，但**不产生 executor/reviewer → coordinator 的反向复核链**（防止循环与角色颠倒）；目标文件若在 executor 的 active 任务内，须先停机（`coherd notify` 让其丢弃当前改动）再动手，**不得并发改同一文件**。
+
+## 13. 自主运行模式（用户口令授权）
+
+- **入口与退出**：仅用户显式口令可进入——用户对 facilitator（coordinator / led）或 orchestrator 说出明确授权连续推进的语义（例：「自主运行」「不要停，有问题自己解决」）即进入；**无口令不推进**（行为与现状一致，逐票请示）。用户说「暂停」「停」「等我指令」即退出。agent 不自判、不默认开启、不自行延期。模式仅存会话上下文，不落盘（D1）；上下文压缩 / 重启丢态后按无口令退化（逐票请示）。
+- **前置条件**：需 orchestrator 已加载 + 用户侧定时器存在；缺任一不成立。定时器缺失即停摆（按档 A 上报用户），**不自建定时器**。
+- **确认模板**（仅收到口令的接收方回一行，不广播、不追问、不二次确认）：
+
+  `自主运行模式：已进入（用户原话：「…」）。连续推进；仅升级封闭清单命中项打断；停摆：用户侧 tick 定时器缺失即停（不自建）。`
+
+- **传播**：口令发给 facilitator → 以 `coherd notify` 转达 orchestrator（用户原话 + 一句「已由我向用户回确认模板」），沿用 §3 队列变更通知通道；orchestrator 不回用户、不回 ack。口令直发 orchestrator 直接生效。
+- **授权不泛化**：模式内逐次授权项仍逐次（指针 `orchestrator.md` §授权分级（唯一权威），不复述）；「有问题自己解决」不构成概括授权；授权不泛化、不延期复用、不自行续期。
+- **模式内增量行为（仅三条）**：
+  1. orchestrator：tick 判票闭环 → 同一 tick 按 `queue[]` 顺序开下一票；**同一 tick 对同一 facilitator 至多 1 票，余票留待下一 tick**（不改冷却 / 最小间隔 / 单 tick 消息上限数值）；收到 facilitator 后续票提醒 → 必须落 `queue[]` 占位（`local:` ref + note）。
+  2. facilitator：技术选型 / 范围裁剪 / 命名与表述一致性（不涉数值）类分歧先与 reviewer 讨论自解；把「本票做不到」写成后续票提醒 `notify` orchestrator；每次交付附一句下一票诉求。不自改队列、不补完工消息（票闭环唯一信号源 = tick）、不越逐次授权项。
+  3. 汇报：沿用既有模板（一行可核事实 + 待用户决定项带选项）；待定项 = 升级封闭清单命中项。
+- **升级封闭清单（两档；清单外一律自解）**：
+
+  | 档 | 行为 | 项 |
+  | --- | --- | --- |
+  | 档 A | 暂停队列推进 + 一行上报用户，模式保持 | ① `orchestrator.md` §授权分级（唯一权威）「逐次授权」全部项（指针）；② 分配政策 / 阈值数值 / 口径数值类裁决（判据一句：定分配政策、阈值或口径数值 = 升级；选实现方案 / 为可验证裁范围 / 命名表述对齐 = 自解）；③ 停摆条件（定时器缺失 / 间隔低于最小间隔 / 写权 fail-closed，指针 `orchestrator.md` §定时巡检（轮询禁令的窄例外）） |
+  | 档 B | 单票阻塞走既有通道，其余票照常 | ④ 需外部事实但任务边界未写 `允许检索:` |
+
+- **形态耦合**：自主模式的承载形态 = 全自主完全体（§0 术语表词）；允许 `queue[]` 混挂 tri / simple（沿用既有 `mode`），需常设合并的双角色票须有独立可核结论（`orchestrator.md` §授权分级（唯一权威）硬前置）或走三槽。

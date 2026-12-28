@@ -17,6 +17,7 @@
 - **开票回执 / 开工 ack**：收到 orchestrator 开票/推进（`coherd feedback`，限权正文只含 ref + 位次/优先级 + 一句目标 + 用户原话约束）→ 以 `coherd notify` 回一条开票回执 / 开工 ack（单向），随后按单票展开 spec/plan/拆票/4 字段分派。
 - **不得自改队列**：用户直接向 coordinator 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
 - **不补完工通知**：票闭环唯一信号源 = orchestrator 在其 tick 读取任务进度列表；**交付后严禁向 orchestrator 补发完工消息**（保持完工不广播铁律）。
+- **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
 
 ## 用户直接指派（CONTRACT §12 末行）
 

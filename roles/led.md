@@ -22,6 +22,7 @@
   - **不得自改队列**：用户直接向 led 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
   - **不补完工通知**：票闭环唯一信号源 = orchestrator tick 读任务进度列表，**交付后严禁向 orchestrator 补发完工消息**。
   - **simple 自审不享常设合并**：led 自审不算独立结论，不满足常设合并硬前置；该票合并降为逐次授权（该票若另有 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件，见「可选 checker 复核入口」与 `orchestrator.md`）。
+  - **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
 - **4 字段分派**（`CONTRACT-simple.md` §3 模板）：objective / DoD / 输出 / 边界，缺任一即任务未定义完整。
 - **tracker 权威副本**：分派前落盘 `<id>.task.md`（`coherd task new`），dev 以其中 4 字段为执行依据。
 - **规模缩放判据**（沿用 `roles/coordinator.md` §6）：跳审须**同时满足** ≤2 文件改动 + 无安全/正确性敏感面；任一不满足 → 必走 dev 执行 → led 审查 → led 交付。三角色模式的链路终点（coordinator 整合）在 simple 模式即为 led 自审 + 交付。
