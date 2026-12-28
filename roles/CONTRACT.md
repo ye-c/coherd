@@ -28,7 +28,7 @@
 | 共享面 / 并行判定 | 见 §3「共享面与并行判定」——本行仅索引，定义与判据正文只在该处 | §3 |
 | 过度设计 / YAGNI | 判定（唯一）：删掉该物后，当前 spec 的验收标准与门禁仍全部满足 → 判过度设计，修法 = 删。三类可指认物仅作候选信号，判定只认上句：① 只有一个实现的抽象；② 无调用方传值的配置项或开关；③ 为假想未来预留的参数 / 钩子 / "for later" 代码。豁免：spec 决策清单（Dn）显式要求预留并附一句理由（为何现在预留 / 何时复核）→ 不算过度设计。定义处；其余文档只引用不复述 | §4 |
 | 三槽集群（tri） | 集群形态词：coordinator + reviewer + executor（N≥2 可扩，N≥2 必产 plan + 共享面冻结 + 强制预审）；能力边界指针 §3 分派与并行判定、`coordinator.md` §6。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/§3 |
-| 四角色完全态 | 集群形态词：三槽集群 + libero（无机器枚举值）；libero 为旁路辅助，不进主链、不入握手、不出 approve/revise、不接 4 字段分派，由 coordinator 独占吸收（指针 §8）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §8 |
+| 四角色完全态 | 集群形态词：三槽集群 + libero（无机器枚举值）；libero 为旁路辅助，不进主链、不入握手、不出 approve/revise、不接 4 字段分派，由 coordinator 独占吸收（防污染硬条款见 `libero.md`，coordinator 侧管理见 `coordinator.md` §8）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §8 |
 | 双角色集群（simple） | 集群形态词：led + dev（可选 checker、可选 orchestrator）；led 兼拆解 + 审查，独立第二意见按票 checker；自审票不享常设合并（指针 `CONTRACT-simple.md` §7 R6），除 checker 结论 `reviewer` 字段与 `head` 可核。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | `CONTRACT-simple.md` |
 | 全自主完全体 | 集群形态词：orchestrator + 任一主链形态（通常三槽集群，`queue[]` 可混挂 tri/simple 路由）；自主运行模式（§13）唯一承载形态。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §13 |
 
@@ -68,7 +68,7 @@
 - 每个 pane 自动注入 `HERDR_WORKSPACE_ID` / `HERDR_TAB_ID` / `HERDR_PANE_ID`。
 - **orchestrator 标记**：`orchestrator` 为合法注入角色（`[orchestrator|feedback]:` / `[orchestrator|notify]:`）；旧名 `watcher` 保留为兼容别名（仍可解析，主叙述用 orchestrator）。出站开票/提醒须显式全名 peer、不猜对端，行为边界见 `orchestrator.md`。
 - **开票限权**：orchestrator 出站开票/推进消息只允许 `ref` + 队列位次/优先级 + 一句目标 + 用户原话约束（如有）；禁止携带 DoD、边界、白名单、实现路径或任何 4 字段；正文**禁用「分派」二字**；simple 模式开票**只到 led**，不得直发 dev。
-- **汇报义务（命令选择唯一权威见 §7 D10）**：交审后即转 idle，**不再另发交审预告**（第二份预告无新信息）；approve 附可执行 nit 用 `coherd feedback` 单独发 executor，**不重发第二条 approve**；收到 approve 后**不回 ack**（无新信息）；coordinator 整合交付以 `coherd notify` 上报用户（**单向只对用户，严禁广播 peer**：交付完成或合并后严禁向 executor / reviewer / libero 补发完工知会，防全员无意义唤醒）。
+- **汇报义务（命令选择唯一权威见 §7 D10）**：交审后即转 idle，**不再另发交审预告**（第二份预告无新信息）；approve 附可执行 nit 用 `coherd feedback` 单独发 executor，**不重发第二条 approve**；收到 approve 后**不回 ack**（无新信息）；coordinator 整合交付以 `coherd notify` 上报用户（**单向只对用户，严禁广播 peer**：交付完成或合并后严禁向 executor / reviewer / libero 补发完工知会（自主模式下闭环时向 orchestrator 的单点『下一票请求』属对 orchestrator 而非广播、不在本禁列，见 §13），防全员无意义唤醒）。
 - **token 控制**：全部细则（交审正文 ≤400 字与合并计票 / 输入端控制 / revise 成本优先）见 §9 ①–③，本条不复述。
 
 **通道作用域**：通道按对端身份确定。
@@ -109,7 +109,7 @@ coordinator→executor 每条任务**必须**包含以下 4 字段，缺失即�
 
 **分派权唯一归属**：4 字段分派唯一归属 facilitator——`coordinator → executor` 与 `led → dev`；**orchestrator 永不发 4 字段**（只发限权开票/推进，定义处 `orchestrator.md`、消息边界见 §2），simple 模式开票只到 led，不得直发 dev。
 
-**队列写入口唯一**：用户直接向 coordinator/led 下指令改变队列（新票/插队/取消）时，facilitator **不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话）由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：facilitator 不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。**票闭环唯一信号源** = orchestrator 在其 tick 读任务进度列表；**禁止协调者交付后向 orchestrator 补发完工消息**。
+**队列写入口唯一**：用户直接向 coordinator/led 下指令改变队列（新票/插队/取消）时，facilitator **不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话）由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：facilitator 不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。**票闭环唯一信号源** = orchestrator 在其 tick 读任务进度列表；**禁止协调者交付后向 orchestrator 补发完工消息**（自主模式下闭环时向 orchestrator 的单点『下一票请求』notify 除外，见 §13）。
 
 - **外部事实检索授权（本处是与 §5 executor 行配套的授权入口定义处）**：边界字段的默认值是**不查**；分派确需外部事实（官方文档、协议/格式规范、生僻 API 行为、报错诊断）时，在「边界」内显式写 `允许检索:<主题>`（可多条，主题写具体对象而非「随便查」）。**未写=默认禁查**，executor 不得擅自发散检索。executor 缺事实且未获授权时不自查也不猜——按 `executor.md`「阻塞上报与漂移回流」走 `notify` 请 coordinator 代查或追加授权后重派。哪些场景值得查，定义处见 `coordinator.md` Step 0、`reviewer.md` 预审第 3 查与五查第 5 条，本处不复述。
 
@@ -316,8 +316,10 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 - **授权不泛化**：模式内逐次授权项仍逐次（指针 `orchestrator.md` §授权分级（唯一权威），不复述）；「有问题自己解决」不构成概括授权；授权不泛化、不延期复用、不自行续期。
 - **模式内增量行为（仅三条）**：
   1. orchestrator：tick 判票闭环 → 同一 tick 按 `queue[]` 顺序开下一票；**同一 tick 对同一 facilitator 至多 1 票，余票留待下一 tick**（不改冷却 / 最小间隔 / 单 tick 消息上限数值）；收到 facilitator 后续票提醒 → 必须落 `queue[]` 占位（`local:` ref + note）。
-  2. facilitator：技术选型 / 范围裁剪 / 命名与表述一致性（不涉数值）类分歧先与 reviewer 讨论自解；把「本票做不到」写成后续票提醒 `notify` orchestrator；每次交付附一句下一票诉求。不自改队列、不补完工消息（票闭环唯一信号源 = tick）、不越逐次授权项。
+  2. facilitator：方案**默认可由 facilitator 与 reviewer 讨论定稿**（指针 `coordinator.md` 横向讨论条款；simple 侧无第三方，由 led 自审，指针 `CONTRACT-simple.md` §7 R1）；讨论不替代预审 / 五查，实质决策以落盘 spec/plan 为准，审查判定权与结论独立不变。技术选型 / 范围裁剪 / 命名与表述一致性（不涉数值）类分歧先与 reviewer 讨论自解；把「本票做不到」写成后续票提醒 `notify` orchestrator；每次交付附一句下一票诉求。不自改队列、不补完工消息（除本条单点下一票请求外，票闭环唯一权威仍是 tick 读任务进度列表）、不越逐次授权项。
   3. 汇报：沿用既有模板（一行可核事实 + 待用户决定项带选项）；待定项 = 升级封闭清单命中项。
+- **旁路复审（自主模式）**：facilitator 开完变更请求后必须投递 libero 旁路复审——`coherd feedback <ws>-libero`（显式全名），附变更请求引用 / 审查结论路径 / 改动范围。libero 无 approve/revise 权，结论仅观察与建议，以 `notify` 单向回流（无须再回执），facilitator 静默吸收；结论不生成 verdict、不作合并前置证据，可只走消息（落盘仅用既有合法后缀 `<id>.discuss-<HHMMSS>.md`）。投递后不等待、不阻塞交付与下一票。投递失败（libero 未加载 / 不在位，CLI 非零退出）→ facilitator 在交付说明记一行、继续推进，不重试、不探测在线、不自造替代、不广播。
+- **下一票请求（自主模式）**：票闭环后 facilitator **先** `coherd task status <id> --set done`，**再**以单点 `coherd notify <ws>-orchestrator` 发『下一票请求 <任务 id>』（内容仅闭环事实 + 所有者按队列状态判，不含 4 字段）。orchestrator 以任务进度列表为权威，收到后视同一次事件触发：**豁免该次开票的同 peer 冷却**（数值不变，仅豁免这一条消息），不受定时最小间隔约束；仍受同 tick 同 facilitator ≤1 票、同机同工作区 ≤1 active 约束；对同一任务 id 的重复请求不重复开票。仅放行该单点请求；其余任何完工类知会与向 exec/reviewer/libero/群发的完工广播仍严禁。
 - **升级封闭清单（两档；清单外一律自解）**：
 
   | 档 | 行为 | 项 |

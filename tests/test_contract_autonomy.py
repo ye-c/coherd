@@ -23,6 +23,9 @@ UPGRADE_TERMS = ("分配政策", "阈值数值", "停摆条件")
 CONFIRM_TEMPLATE = "自主运行模式：已进入"
 NO_MECHANISM = ("autonomy on", "meta.autonomy", "composite", "profile:")
 POINTER_RE = re.compile(r"`roles/([A-Za-z0-9_-]+)\.md` §([^`\n。；，|]+)")
+# 修订轮新条款独有锚点（只允许出现在 CONTRACT §13）
+NEW_ANCHORS = ("不重试、不探测", "豁免该次开票", "不阻塞交付与下一票", "重复请求不重复开票")
+ALL_ROLE_DOCS = tuple(p.name for p in sorted(ROLES.glob("*.md")))
 
 
 def _read(path: Path) -> str:
@@ -180,6 +183,115 @@ class PointerAndNoDuplicateTest(unittest.TestCase):
             self.assertNotIn(CONFIRM_TEMPLATE, text, f"{name} 复制了确认模板串")
             for term in UPGRADE_TERMS:
                 self.assertNotIn(term, text, f"{name} 复制了升级清单词: {term}")
+
+
+def _sentence_with(text: str, needle: str) -> str:
+    for line in text.splitlines():
+        if needle in line:
+            return next((s for s in line.split("。") if needle in s), line)
+    raise AssertionError(f"缺原句子串: {needle}")
+
+
+class RevisionRoundTest(unittest.TestCase):
+    """修订轮（仲裁定案）：旁路复审 / 下一票请求 / 方案讨论 / 禁广播收窄 / 防复制。"""
+
+    def setUp(self):
+        self.doc = _read(CONTRACT)
+        self.sec = _section(self.doc, "## 13.")
+        self.assertIsNotNone(self.sec)
+
+    def test_libero_bypass_review_clause(self):
+        for anchor in (
+            "coherd feedback",
+            "投递失败",
+            "继续推进",
+            "不重试",
+            "不探测",
+            "无 approve/revise 权",
+            "不作合并前置",
+            "discuss-",
+        ):
+            self.assertIn(anchor, self.sec, f"§13 旁路复审缺: {anchor}")
+
+    def test_next_ticket_request_clause(self):
+        for anchor in (
+            "--set done",
+            "单点",
+            "任务进度列表为权威",
+            "事件触发",
+            "豁免该次开票的同 peer 冷却",
+            "不受定时最小间隔",
+            "≤1 票",
+            "≤1 active",
+            "重复请求不重复开票",
+        ):
+            self.assertIn(anchor, self.sec, f"§13 下一票请求缺: {anchor}")
+        self.assertLess(self.sec.index("先"), self.sec.index("--set done"))
+        after_done = self.sec[self.sec.index("--set done") :]
+        self.assertIn("再", after_done)
+
+    def test_plan_discussion_default_allowed(self):
+        for anchor in ("默认可由", "讨论定稿", "simple", "不替代预审"):
+            self.assertIn(anchor, self.sec, f"§13 方案讨论缺: {anchor}")
+
+    def test_no_completion_notice_clause_kept_with_exception(self):
+        cases = (
+            (_section(self.doc, "## 3. "), "禁止协调者交付后向 orchestrator 补发完工消息"),
+            (_section(self.doc, "## 2. "), "严禁向 executor / reviewer / libero 补发完工知会"),
+            (_read(ROLES / "orchestrator.md"), "禁止协调者交付后向 orchestrator 补发完工消息"),
+            (_read(ROLES / "coordinator.md"), "交付后严禁向 orchestrator 补发完工消息"),
+            (_read(ROLES / "led.md"), "交付后严禁向 orchestrator 补发完工消息"),
+            (_read(ROLES / "CONTRACT-simple.md"), "禁止 led 交付后向 orchestrator 补发完工消息"),
+        )
+        for text, needle in cases:
+            self.assertIsNotNone(text)
+            self.assertIn(needle, text)
+            self.assertIn("下一票请求", _sentence_with(text, needle))
+
+    def test_four_role_shape_row_names_docs(self):
+        row = next(
+            ln
+            for ln in _read(CONTRACT).splitlines()
+            if ln.startswith("| 四角色完全态 ")
+        )
+        self.assertIn("libero.md", row)
+        self.assertIn("coordinator.md", row)
+        self.assertIn("§8", row)
+
+    def test_new_anchors_only_in_contract_section_13(self):
+        self.assertIsNotNone(self.sec)
+        for name in ALL_ROLE_DOCS:
+            if name == "CONTRACT.md":
+                continue
+            text = _read(ROLES / name)
+            for anchor in NEW_ANCHORS:
+                self.assertNotIn(anchor, text, f"{name} 复制了新条款细则: {anchor}")
+
+    def test_tick_constraint_10_abstract_with_pointer(self):
+        line = next(
+            ln
+            for ln in _read(ROLES / "tick.md").splitlines()
+            if "**不自建定时器**" in ln
+        )
+        self.assertIn("不自建周期任务", line)
+        self.assertIn("`roles/orchestrator.md` §定时巡检（轮询禁令的窄例外）", line)
+        self.assertNotIn("触发源仅为用户侧定时器", line)
+
+    def test_libero_exception_clause(self):
+        text = _read(ROLES / "libero.md")
+        self.assertIn("不算主动消息", text)
+        self.assertIn("`feedback`", text)
+        self.assertIn("discuss-", text)
+
+    def test_orchestrator_cooldown_sentence_keeps_exception(self):
+        text = _read(ROLES / "orchestrator.md")
+        needle = "同一 peer 在冷却窗口内不重发"
+        self.assertIn(needle, text)
+        self.assertIn("下一票请求", _sentence_with(text, needle))
+
+    def test_no_new_commands_or_fields(self):
+        for token in ("autonomy", "next-ticket", "next_request"):
+            self.assertNotIn(token, self.doc)
 
 
 class AutonomyReverseInjectionTest(unittest.TestCase):

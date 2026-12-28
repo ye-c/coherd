@@ -20,7 +20,7 @@
   - 队列状态机 / 优先级 / 下一票 / 推进时机 / 路由归 orchestrator；simple 模式开票**只到 led**，不得直发 dev。
   - **开票回执 / 开工 ack**：收到 orchestrator 开票/推进（`coherd feedback`，限权正文）→ `coherd notify` 回一条回执/开工 ack（单向），随后按单票展开。
   - **不得自改队列**：用户直接向 led 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
-  - **不补完工通知**：票闭环唯一信号源 = orchestrator tick 读任务进度列表，**交付后严禁向 orchestrator 补发完工消息**。
+  - **不补完工通知**：票闭环唯一信号源 = orchestrator tick 读任务进度列表，**交付后严禁向 orchestrator 补发完工消息**（自主模式下闭环后的单点『下一票请求』除外，见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））。
   - **simple 自审不享常设合并**：led 自审不算独立结论，不满足常设合并硬前置；该票合并降为逐次授权（该票若另有 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件，见「可选 checker 复核入口」与 `orchestrator.md`）。
   - **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
 - **4 字段分派**（`CONTRACT-simple.md` §3 模板）：objective / DoD / 输出 / 边界，缺任一即任务未定义完整。

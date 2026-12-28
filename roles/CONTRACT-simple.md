@@ -91,7 +91,7 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 
 - 字段缺失 → dev 先向 led 补齐再动工；模糊分派导致的重复/遗漏由分派方（led）负责。
 - **分派权唯一归属**：4 字段分派唯一归 `led → dev`；**orchestrator 永不发 4 字段**，simple 模式开票**只到 led**，不得直发 dev。
-- **队列写入口唯一**：用户直接向 led 下指令改变队列（新票/插队/取消）时，**led 不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队；**降级路径（orchestrator 未加载或 notify 失败）**：led 不静默卡死——**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发），不得自行落盘改队列；票闭环唯一信号源 = orchestrator tick 读任务进度列表，**禁止 led 交付后向 orchestrator 补发完工消息**。
+- **队列写入口唯一**：用户直接向 led 下指令改变队列（新票/插队/取消）时，**led 不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队；**降级路径（orchestrator 未加载或 notify 失败）**：led 不静默卡死——**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发），不得自行落盘改队列；票闭环唯一信号源 = orchestrator tick 读任务进度列表，**禁止 led 交付后向 orchestrator 补发完工消息**（自主模式下闭环时向 orchestrator 的单点『下一票请求』notify 除外，见 `roles/CONTRACT.md` §13）。
 - **外部事实检索授权**：边界默认不查；需外部事实时 led 在「边界」显式写 `允许检索:<主题>`（可多条）。**未写=默认禁查**；dev 缺事实且未授权 → `coherd notify` 上报 led 代查或追加授权（同 `executor.md` 阻塞节）。授权语义的单权威处是 `CONTRACT.md` §3，本处只对齐入口短语、不复述细节。
 - 分派前 led 把 4 字段落盘 session 平铺 `<id>.task.md`（权威副本，路径与 schema 同 `CONTRACT.md` §3/CLI 数据契约），dev 契约上不可写。
 - **工件四层**：意图澄清 → 规格（What，`<id>.spec.md`，无路径/语言/库名）→ 方案（How，`<id>.plan.md`，与 spec 同标识 1:1，含现状差异 / 架构 / **改动文件白名单** / 迁移回滚）→ 任务。无规格不做方案，无方案不拆票。四键元数据手写：`id` / `kind`（spec 或 plan）/ `created_at`（`%Y-%m-%dT%H:%M:%SZ`）/ `parent_spec`；模板取 `~/.config/coherd/templates/`。tracker `parent_spec` 记 FK。**工件变更归 led**。

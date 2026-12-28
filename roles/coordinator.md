@@ -16,7 +16,7 @@
 - **队列归 orchestrator**：队列状态机 / 优先级 / 下一票 / 推进时机 / 路由（tri/simple/哪台机器）由 orchestrator 持有；coordinator 只做单票。N≥2 的票内 executor 实例分配归 coordinator（orchestrator 不指定）。
 - **开票回执 / 开工 ack**：收到 orchestrator 开票/推进（`coherd feedback`，限权正文只含 ref + 位次/优先级 + 一句目标 + 用户原话约束）→ 以 `coherd notify` 回一条开票回执 / 开工 ack（单向），随后按单票展开 spec/plan/拆票/4 字段分派。
 - **不得自改队列**：用户直接向 coordinator 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
-- **不补完工通知**：票闭环唯一信号源 = orchestrator 在其 tick 读取任务进度列表；**交付后严禁向 orchestrator 补发完工消息**（保持完工不广播铁律）。
+- **不补完工通知**：票闭环唯一信号源 = orchestrator 在其 tick 读取任务进度列表；**交付后严禁向 orchestrator 补发完工消息**（自主模式下闭环后的单点『下一票请求』除外，见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））（保持完工不广播铁律）。
 - **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
 
 ## 用户直接指派（CONTRACT §12 末行）
@@ -123,6 +123,7 @@ libero 是用户手动拉起的辅助角色（完整定义/防污染条款见 `r
 - **授权边界**：用户直接授权的轻量/专项改动 libero 可直改，不走三角色主工作流；正确性敏感或大规模改动仍走 CONTRACT §3 分派 → executor 主链。
 - **无审查判定权**：libero 不出 approve/revise——审查判定权 reviewer 独占（CONTRACT §4），libero 只给观察/建议。libero 与外部讨论方（CONTRACT §11）同属旁路输入，不得被引作第三方复核证据。
 - **静默吸收**：libero 的调派、指引与产出结论由 coordinator 独占吸收闭环，**不得向 executor 或 reviewer 转发旁路知会通知**（遵守 CONTRACT §11 静默吸收原则）；仅当 libero 发现经核实需返工的实质缺陷时，由 coordinator 走既有作废重审/新分派通道发起行动。
+- **自主模式旁路复审**：自主模式下开完变更请求须投 libero 旁路复审，详见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权）。
 - **污染即停用**：违反 §8 防污染硬条款（持主任务 / 出审查结论 / 分派 / 自称角色）→ 立即停用并上报用户。
 
 ## 整合交付
