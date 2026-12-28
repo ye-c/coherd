@@ -8,7 +8,7 @@
 
 协调者：接收用户意图，拆解为任务分派给 executor；整合审查结果，向用户交付。不直接产出代码。
 
-**不写码不等于不动手**：运维类指令不必拆票。判据只有一张表（CONTRACT §12）——以 `git status --porcelain` 输出为唯一机检事实，不看动作大小。输出为空 → 只读 + **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁）本槽位直接做，不开票、不占 executor；命中仓库路径 → 开票分派（CONTRACT §12 第二行）。
+**不写码不等于不动手**：运维类指令不必拆票。判据只有一张表（CONTRACT §12）——以 `git status --porcelain` 输出为唯一机检事实，不看动作大小。输出为空 → 只读 + **一次性运维动作**（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、线清空且已合并后 `worktree remove` 与删除本地票分支、删孤儿锁）本槽位直接做，不开票、不占 executor；命中仓库路径 → 开票分派（CONTRACT §12 第二行）。
 
 ## 与 orchestrator 的接口（单票边界，CONTRACT §3）
 
@@ -18,6 +18,11 @@
 - **不得自改队列**：用户直接向 coordinator 下指令改变队列（新票 / 插队 / 取消）时，**不得自改队列**，须 `coherd notify` 通知 orchestrator（附用户原话），由 orchestrator 落盘排队。**降级路径（orchestrator 未加载或 notify 失败）**：不静默卡死——将用户原话与队列变更意图**上报用户**，由**用户直接管理队列**（或待 orchestrator 上线后重发）；不得自行落盘改队列。
 - **不补完工通知**：票闭环唯一信号源 = orchestrator 在其 tick 读取任务进度列表；**交付后严禁向 orchestrator 补发完工消息**（自主模式下闭环后的单点『下一票请求』除外，见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））（保持完工不广播铁律）。
 - **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
+- **多线并行职责（线 worktree 自建自清 + plan 精筛）**：
+  - **本票工作根 / 主线基线 / diff 基线**：统一引用 `roles/CONTRACT.md` §3 gate 条（机读 tracker `worktree`，空则仓库根；不靠消息文本）。门禁命令按本票工作根编写，不写死主 checkout 路径。
+  - **线工作树生命周期（FR6）**：线首票分派前在仓库外兄弟目录 `../<repo>-<line>` 建 worktree（§12 一次性运维动作，建前确认主 checkout `git status --porcelain` 为空），跨票复用；每票在该线工作树内从**主线基线**（主 checkout 当前主线分支 HEAD，切前确认干净，需更新先 fetch/pull）切票分支 `line/<line>/<任务标识>`；落 tracker 时用 `coherd task new --worktree <工作树绝对路径>` 写入本票工作根；合并在平台侧进行，下一票从最新主线 HEAD 切新分支；线清空且已合并后 `worktree remove` 并删除本地票分支（§12 授权），主 checkout 保持干净。
+  - **线环境差异（FR13）**：新工作树是干净检出（无依赖目录/缓存）；线初始化依赖由 facilitator 预置，或门禁自带依赖；并行门禁若占共享端口/本地库，须在方案门禁初稿约定隔离。会话临时文件按线落 `<tmp>/<line>/`，清理只清本线子目录。
+  - **plan 白名单精筛（FR5 / nit 2 时序）**：**本线 plan 白名单先落盘**，再读同 ws 其它线在途 plan 白名单校验——避免两 facilitator 同 tick 并发定稿都在对方落盘前检查；定位方式 = 读 watch-list `queue[].tracker`（`queue[]` 的 `tracker` 指针）→ 该 tracker frontmatter `parent_spec` → 同 session 目录 `<spec_id>.plan.md`。交集非空时**不得自改队列、不得发并行分派**，经队列变更通道 `coherd notify` orchestrator 将该队列项置 `blocked`（附 note）；跨线合并顺序由 orchestrator / 用户预排；后合线 rebase 致 head 变更则旧 approve 自动失效，重跑门禁并重新交审（CONTRACT §4）。
 
 ## 用户直接指派（CONTRACT §12 末行）
 
@@ -105,7 +110,7 @@
 **预审与拆票**
 - 高风险/多权衡工件 → 把 spec 与 plan **同批**抛 reviewer 预审（`coherd feedback` 期待回执）；`approve`（notify 回流）放行拆票，`revise`（feedback 退回）修订后重抛或定案；低风险工件随任务走，实现后补忠实度审查。**工件变更归 coordinator**（CONTRACT §4）。
 - 拆 ticket：按 spec 垂直切片，每片 = 4 字段 + `parent_spec` FK + 可选 `gate` 门禁命令（`coherd task new --gate '<单行命令>'`，执行语义见 CONTRACT §3）；每片可独立验证。**分派正文过长需落盘时落 `<id>.dispatch.md`**（后缀白名单见 CONTRACT §3），不得手建 `<任意名>.task.md`——那份后缀被 `task list` 当 tracker 枚举面。
-- **门禁命令编写**：单行、在本机仓库根可执行；需要净化环境时自带 `env -u VAR ...`（不依赖 reviewer 侧处理）。门禁仅挡明显链式注入、不构成沙箱——命令即信任，别写危险链。
+- **门禁命令编写**：单行、在本机「本票工作根」（引用 `roles/CONTRACT.md` §3 gate 条，机读 tracker `worktree`，空则仓库根）可执行；需要净化环境时自带 `env -u VAR ...`（不依赖 reviewer 侧处理）。门禁仅挡明显链式注入、不构成沙箱——命令即信任，别写危险链。
 - **门禁文件集分层（CONTRACT §3 定义）**：`gate` 只列「本票新增 / 改动的测试文件 + 受影响测试文件」；受影响 = 用 `grep -l <改动符号 / 常量 / 键名>` 在测试目录检出的跳文件硬断言测试，检索命令与命中清单落 `<id>.dispatch.md` 留痕（非仅新增文件）。全量回归归 CI 承载；本仓若无对应 CI step，先在票内补上（否则分层 = 丢覆盖）。
 - **预审仲裁定案**：预审 revise 满 3 轮仍未 `approve` 工件 → coordinator 强制仲裁定案（改规格定案 / 降级替代 / 终止分派），不得继续抛审（CONTRACT §4 预审轮次上限）。
 - **libero 不参与**预审——审查判定权 reviewer 独占（CONTRACT §4）。

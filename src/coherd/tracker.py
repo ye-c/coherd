@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +35,7 @@ FIELDS = (
     "dod",
     "output_path",
     "gate",
+    "worktree",
 )
 STATUSES = ("pending", "active", "done")
 
@@ -129,6 +131,11 @@ def validate(data: dict) -> None:
     parent_spec = str(data.get("parent_spec", ""))
     if parent_spec and not ID_RE.match(parent_spec):
         raise ValueError(f"parent_spec 含非法字符: {parent_spec!r}（需 [a-zA-Z0-9_-]）")
+    worktree = str(data.get("worktree", ""))
+    if "\n" in worktree:
+        raise ValueError("worktree 非法: 须单行绝对路径")
+    if worktree.strip() and not Path(worktree).is_absolute():
+        raise ValueError(f"worktree 非法: 须绝对路径: {worktree!r}")
 
 
 def id_taken(task_id: str) -> bool:
@@ -161,7 +168,10 @@ def glob_session_dir(ws: str) -> Path | None:
 
 
 def session_dir_for(ws: str, create: bool = False) -> Path:
-    """解析 ws 的 session 目录：有合格者 → 最新；无且 create → 自建 sessions/<ws>-<本地ts>-<pid>（平铺写入口 + tmp/ 子目录）。"""
+    """解析 ws 的 session 目录：有合格者 → 最新；无且 create → 加锁复查后原子自建 sessions/<ws>-<本地ts>-<pid>。
+
+    同一 ws 任一时刻至多一条活跃 session 目录；并发自建经独占锁串行化，拿不到锁有界重试后 fail-closed 报错（不静默另建）。
+    """
     session = glob_session_dir(ws)
     if session is not None:
         if create:
@@ -169,21 +179,48 @@ def session_dir_for(ws: str, create: bool = False) -> Path:
         return session
     if not create:
         raise FileNotFoundError(f"无 session 目录（ws={ws}）: {SESSIONS_DIR}")
-    ts = datetime.now().strftime("%Y%m%d%H%M%S")
-    session = SESSIONS_DIR / f"{ws}-{ts}-{os.getpid()}"
-    session.mkdir(parents=True, exist_ok=True)
-    (session / "tmp").mkdir(parents=True, exist_ok=True)
-    return session
+    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    lock = SESSIONS_DIR / f".{ws}.session.lock"
+    fd = None
+    for _ in range(100):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            break
+        except FileExistsError:
+            time.sleep(0.05)
+    if fd is None:
+        raise OSError(f"无法取得 session 自建锁（fail-closed，未另建目录）: {lock}")
+    try:
+        session = glob_session_dir(ws)
+        if session is None:
+            ts = datetime.now().strftime("%Y%m%d%H%M%S")
+            session = SESSIONS_DIR / f"{ws}-{ts}-{os.getpid()}"
+            session.mkdir(parents=True, exist_ok=True)
+        (session / "tmp").mkdir(parents=True, exist_ok=True)
+        return session
+    finally:
+        os.close(fd)
+        try:
+            lock.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def write_new(data: dict, body: str = "") -> Path:
-    """写新 tracker 到 session 目录平铺 <id>.task.md（无 session 目录自动自建）。已存在即抛 FileExistsError（查重兜底）。"""
+    """写新 tracker 到 session 目录平铺 <id>.task.md（无 session 目录自动自建）。
+
+    独占创建（O_EXCL）保证并发建票不覆盖既有文件，已存在即抛 FileExistsError 由 CLI 递增 seq 重试。
+    """
     validate(data)
     session = session_dir_for(data["ws"], create=True)
     p = session / f"{data['id']}.task.md"
-    if p.exists():
-        raise FileExistsError(f"tracker 已存在: {p}")
-    p.write_text(render_frontmatter(data, body), encoding="utf-8")
+    text = render_frontmatter(data, body)
+    try:
+        fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        raise FileExistsError(f"tracker 已存在: {p}") from None
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
     return p
 
 

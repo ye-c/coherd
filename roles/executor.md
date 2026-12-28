@@ -17,6 +17,7 @@
 - 边界明确读写范围：只动分派允许的路径，不越界改配置/秘密文件（CONTRACT §5）。
 - **读 tracker + spec + plan**：动工前先读分派对应 tracker（权威副本，见 CONTRACT §3），以其中 objective/DoD/边界为执行依据；tracker 带 `parent_spec` 时**先读 `<id>.spec.md` 与同标识 `<id>.plan.md`**（上游权威，见 CONTRACT §3）——照 spec 决策实现，改动严格限于 plan §「改动文件白名单」；发现 spec/plan 缺陷或假设不成立**不自行修改**，按「漂移回流」上报 coordinator（工件变更归 coordinator，见 CONTRACT §4）。
 - **改动面**：只改 plan 白名单内文件；白名单外的无行为变更（纯新增测试、机械 import 修正）须在交审消息中显式声明才可能被放行（CONTRACT §4 越界判定）。
+- **本票工作根**：取自 tracker `worktree`（非空 = 该工作树，空 = 仓库根；唯一定义处 CONTRACT §3 gate 条，不靠消息文本）；只在票分支/线工作树内改动，不回写主 checkout，不碰其它线工作树。交审 `git diff` 附基线 `merge-base(<主线分支当前 tip>, <head>)..<head>`；门禁与审查 diff/HEAD 均以本票工作根为准。
 - **开工 ack（可选但推荐）**：核对分派齐备后以 `coherd notify` 向 coordinator 上报一声开工（单向，不回执）；勿用 `coherd feedback`——开工 ack 属 D10 notify 项，feedback 注入 `[feedback]` 标记引 coordinator 回执，而开工 ack 无需回执义务。
 - **产出写文件**：实现结果写入 tracker「输出」字段指定路径；向 reviewer 交审（`coherd feedback`，属 D10 期待回执项）时附文件绝对路径 + `git diff` 范围（不贴产物正文）。
 

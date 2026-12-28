@@ -485,7 +485,7 @@ class OrchestratorCrossDocContractGuardTest(unittest.TestCase):
     def test_two_axis_fields_and_invariant(self):
         self.assertIn("`owner_machine`", self.doc)
         self.assertIn("| `machine` |", self.doc)
-        self.assertIn("(machine, ws)", self.doc)
+        self.assertIn("(machine, ws, line)", self.doc)
         self.assertIn("只读镜像模式", self.doc)
         self.assertNotIn("同 ws ≤1 active", self.doc)
         self.assertNotIn("非跨仓库 / 跨机", self.doc)

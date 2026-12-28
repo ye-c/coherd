@@ -19,7 +19,11 @@ coherd 的配置面很小：各槽位的启动命令 + 布局。所有配置走 
 | `COHERD_LED_CMD` | led | 启动检查者（协调+审查合一）agent 的命令（可带参数） |
 | `COHERD_DEV_CMD` | dev | 启动执行者 agent 的命令（可带参数） |
 
-三角色与 `-s` 互不影响：`-s` 只解析 led/dev 两个 CMD，三角色模式的三个 CMD 在该模式下不使用（反之亦然）。simple 模式可选的独立辅助审查角色 checker **无启动器 CMD、无启动配置项**，只在 led 所在 workspace 手动加载（`/coherd checker`）。
+三角色与 `-s` 互不影响：`-s` 只解析 led/dev 两个 CMD，三角色模式的三个 CMD 在该模式下不使用（反之亦然）。全开模式（`-f/--full`）解析全部五个槽位 CMD（coordinator / executor / reviewer / led / dev）；与 `-s` 互斥，可与 `-e N` 组合（缺省 1），强制 tabs 布局（`-p` 忽略告警、`-t` 冗余），并为辅助角色 libero / orchestrator 预留两个空 tab（不 spawn，由用户手动加载）。simple 模式可选的独立辅助审查角色 checker **无启动器 CMD、无启动配置项**，只在 led 所在 workspace 手动加载（`/coherd checker`）；libero / orchestrator 同样不由启动器拉起。
+
+**按角色契约分流**：`-f` 要求 `~/.config/coherd/CONTRACT.md` 与 `CONTRACT-simple.md` 同时存在；启动 brief 按角色注入事实源与回执权威——coordinator / executor / reviewer 读 `CONTRACT.md`（回执 `CONTRACT §7 D10`），led / dev 读 `CONTRACT-simple.md`（回执 `CONTRACT-simple §2`）。所有槽位共享同一 ws 短号与同一 session 目录；agent 名保持 `${ws}-<role>`（`-e N≥2` 时 `${ws}-executor-<n>`），不含 line 段。
+
+**`-f` 与 `-s` 互斥**：`coherd -f -s` 报错早退、不创建 workspace。
 
 契约：
 
@@ -31,7 +35,7 @@ coherd 的配置面很小：各槽位的启动命令 + 布局。所有配置走 
 
 同一槽位的最终启动命令按以下优先级解析（高 → 低），与 `bin/coherd` 实现一致：
 
-1. **`--agent role=cmd[,...]`**（命令行）——per-run 一次性覆盖，如 `coherd -s --agent led=codex,dev=opencode`；不写 conf、不改环境变量，只影响本次启动列出的角色。多执行者模式下，按角色的启动命令覆盖对全部该角色实例生效。
+1. **`--agent role=cmd[,...]`**（命令行）——per-run 一次性覆盖，如 `coherd -s --agent led=codex,dev=opencode`、`coherd -f --agent led=codex,dev=opencode`；不写 conf、不改环境变量，只影响本次启动列出的角色。角色名取 `coordinator` / `executor` / `reviewer` / `led` / `dev`；多执行者模式下，按角色的启动命令覆盖对全部该角色实例生效。
 2. **`COHERD_*_CMD`** 环境变量 / `~/.config/coherd/coherd.conf`（见上两节）。
 3. **PATH 回退**，按回退表查找 `pi` / `omp`（见表）。
 4. 仍缺失 → die，并指向本文件。

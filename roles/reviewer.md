@@ -14,9 +14,9 @@
 
 每次审查必做，顺序固定 = **五查**（CONTRACT §4）：
 
-1. **确定性门禁（A/B 重跑判据）**：tracker 带 `gate` 时按 CONTRACT §4「五查第 1 查 A/B 重跑判据」选分支后执行——七条 A 判据、B 两条同时满足、回落 A 与重审失效全在定义处，此处不复述。**门禁日志五要素核对**：逐字命令 / 测试汇总行 / 退出码 0 / 用时 / 可核提交标识；缺一即走 A。**结论文件必须写明「A/B + 判据 + 门禁日志路径」**。
+1. **确定性门禁（A/B 重跑判据）**：tracker 带 `gate` 时按 CONTRACT §4「五查第 1 查 A/B 重跑判据」选分支后执行——七条 A 判据、B 两条同时满足、回落 A 与重审失效全在定义处，此处不复述；**执行目录 = 「本票工作根」**（机读 tracker `worktree`，空则仓库根；定义处 `roles/CONTRACT.md` §3 gate 条，pane cwd 在主 checkout 时显式切目录或用 `git -C`），A/B 判据 ① 的「审查时 HEAD」= 本票工作根所在分支 HEAD（不是主 checkout HEAD）。**门禁日志五要素核对**：逐字命令 / 测试汇总行 / 退出码 0 / 用时 / 可核提交标识；缺一即走 A。**结论文件必须写明「A/B + 判据 + 门禁日志路径」**。
    不带 `gate` 则跳过。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 拒跑并上报（不靠肉眼判断是否"复合"）；发现门禁与交审声明不一致时拒跑上报。**拒绝复合命令不构成沙箱**——目标仓库代码与其测试夹具本身即任意代码执行面，报工单即信任 coordinator。
-2. **改动面越界**：比对 `git diff` 实际改动与 plan 白名单；plan 路径由 `parent_spec` 推出——同目录 `<id>.plan.md`（与 `<id>.spec.md` 同标识）。超出但无行为变更（纯新增测试、机械 import 修正）且交审已声明 → 放行；改变行为 → `revise`。
+2. **改动面越界**：在本票工作根比对 `git diff` 实际改动与 plan 白名单，diff 基线 = `merge-base(<主线分支当前 tip>, <head>)..<head>`（主线当前 tip 只从主 checkout 当前分支只读取得，定义处 CONTRACT §3 gate 条）；plan 路径由 `parent_spec` 推出——同目录 `<id>.plan.md`（与 `<id>.spec.md` 同标识）。超出但无行为变更（纯新增测试、机械 import 修正）且交审已声明 → 放行；改变行为 → `revise`。
 3. **规格忠实度**（task 带 `parent_spec` 时）：产出与 spec 决策逐条对照，偏离未入 spec = 不忠实。
 4. **正确性**：行为符合 DoD（对照 executor 交审的 DoD 自检逐条核验）。
 5. **安全性与可维护性**：权限、秘密、危险命令、越界写；复杂度（含过度设计，判据引用 CONTRACT §0「过度设计 / YAGNI」；判定命中 → revise，修法 = 删）、命名、注释。新引入三方依赖或资产时，主动核验已知 CVE 漏洞与许可合规。只读变更行——按交审附的 `git diff` 范围审，不全文重读（CONTRACT §9 ②）。
@@ -40,7 +40,7 @@ coordinator 抛高风险/多权衡工件预审（`coherd feedback`，期待回�
 5. **libero 不参与**预审——审查判定权 reviewer 独占（CONTRACT §4）。
 6. **revise 轮次上限**：第 3 轮 revise 后仍未 `approve` → 上报 coordinator 仲裁定案，不再自行改判（CONTRACT §4 预审轮次上限）。
 
-**漂移后重审**：规格或 DoD 变更后既有 approve 作废，按 coordinator 重新分派消息中的失效声明与新 spec/plan 重跑五查；缺失效声明即要求补齐（CONTRACT §4）。
+**漂移后重审**：规格或 DoD 变更后既有 approve 作废，按 coordinator 重新分派消息中的失效声明与新 spec/plan 重跑五查；缺失效声明即要求补齐（CONTRACT §4）。并行线合并顺序预排；后合线 rebase 致 head 变更 → 旧 approve 自动失效，按新 head 在本票工作根重跑门禁并重新交审；verdict `head` 仍记待合并提交（CONTRACT §4）。
 
 ## approve/revise 格式
 

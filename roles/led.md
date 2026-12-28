@@ -23,6 +23,8 @@
   - **不补完工通知**：票闭环唯一信号源 = orchestrator tick 读任务进度列表，**交付后严禁向 orchestrator 补发完工消息**（自主模式下闭环后的单点『下一票请求』除外，见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））。
   - **simple 自审不享常设合并**：led 自审不算独立结论，不满足常设合并硬前置；该票合并降为逐次授权（该票若另有 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件，见「可选 checker 复核入口」与 `orchestrator.md`）。
   - **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
+  - **多线并行职责（同 `roles/coordinator.md`「多线并行职责」）**：本票工作根 / 主线基线 / diff 基线引用 `roles/CONTRACT.md` §3 gate 条；线首票分派前 facilitator 自建仓库外兄弟目录 worktree `../<repo>-<line>`（§12 一次性运维动作，主 checkout 干净），每票从主线基线切票分支 `line/<line>/<任务标识>`，`coherd task new --worktree <工作树绝对路径>`；线清空且已合并后 `worktree remove` + 删本地票分支；会话临时文件落 `<tmp>/<line>/`，清理只清本线；新工作树依赖预置与端口隔离写入方案门禁初稿。
+  - **plan 白名单精筛（FR5 / nit 2 时序）**：**本线 plan 白名单先落盘**再读同 ws 其它线在途 plan 校验（定位：`queue[].tracker` → `parent_spec` → 同 session 目录 `<spec_id>.plan.md`）；交集非空 → 不发并行分派、不自改队列，`coherd notify` orchestrator 置 blocked（附 note）；跨线合并顺序由 orchestrator / 用户预排，后合线 rebase 变 head 则旧 approve 失效重审。
 - **4 字段分派**（`CONTRACT-simple.md` §3 模板）：objective / DoD / 输出 / 边界，缺任一即任务未定义完整。
 - **tracker 权威副本**：分派前落盘 `<id>.task.md`（`coherd task new`），dev 以其中 4 字段为执行依据。
 - **规模缩放判据**（沿用 `roles/coordinator.md` §6）：跳审须**同时满足** ≤2 文件改动 + 无安全/正确性敏感面；任一不满足 → 必走 dev 执行 → led 审查 → led 交付。三角色模式的链路终点（coordinator 整合）在 simple 模式即为 led 自审 + 交付。
@@ -38,14 +40,14 @@
 - **方案（How，`<id>.plan.md`）**：与 spec 同标识 1:1；现状差异 / 架构 / **改动文件白名单** / 迁移与回滚。四键元数据（`id` / `kind` / `created_at` / `parent_spec`）手写；骨架取 `~/.config/coherd/templates/`；新增抽象 / 配置 / 参数须列第二使用点（定义见 CONTRACT.md §0「过度设计 / YAGNI」）。
 - **spec/plan 自审（同批）**（能力降级，R1）：四要素——**完整性**（结构 + 元数据 + 同标识 1:1 + 文件名后缀入 CONTRACT §3 后缀白名单）/ **可验证性**（每条决策可核可测，无"尽量/大概"式悬空；spec 无路径无库名）/ **死角与危险面**（补入边界字段；plan 白名单漏项补入）/ **决策命名引用**（正文点名引用）。高风险工件亦自持，**无独立 reviewer 预审**。
 - **工件变更归 led**：审出缺陷自行修订 spec/plan；规格或 DoD 变更后旧 approve 作废，重新分派声明 `重审 <任务名>：旧 approve <结论文件绝对路径> 因规格/DoD <标识或项> 变更作废` + 新路径；对外（用户）明示变更。
-- 拆 ticket：按 spec 垂直切片，每片 4 字段 + `parent_spec` FK + 可选 `gate`（`coherd task new --gate '<单行命令>'`；仓库根 + `bash -lc` + 继承环境，需净化自带 `env -u VAR ...`）。
+- 拆 ticket：按 spec 垂直切片，每片 4 字段 + `parent_spec` FK + 可选 `gate` 与 `--worktree <绝对路径>`（`coherd task new --gate '<单行命令>'`；本票工作根 + `bash -lc` + 继承环境，需净化自带 `env -u VAR ...`；本票工作根定义见 `roles/CONTRACT.md` §3 gate 条）。
 
 ## 审查（原 reviewer 最小审查集）
 
 每次审查必做，顺序固定 = **五查**（`CONTRACT-simple.md` §4）：
 
-1. **确定性门禁**：tracker 带 `gate` 时先在仓库根以 `bash -lc` 继承环境跑该命令，通过才进入人判；不带则跳过。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 判为复合命令，拒跑并上报（不靠肉眼判断）。**拒绝复合命令不构成沙箱**——门禁执行即信任 dev 提供的仓库代码。
-2. **改动面越界**：比对实际改动与 plan 白名单；超出但无行为变更且交审已声明 → 放行；改变行为 → revise。
+1. **确定性门禁**：tracker 带 `gate` 时先在「本票工作根」（引用 `roles/CONTRACT.md` §3 gate 条，机读 tracker `worktree`，空则仓库根）以 `bash -lc` 继承环境跑该命令，通过才进入人判；不带则跳过；审查 A/B 判据 ① 的 HEAD 取本票工作根分支 HEAD，diff 基线 = `merge-base(<主线分支当前 tip>, <head>)..<head>`（同条引用，不复述）。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 判为复合命令，拒跑并上报（不靠肉眼判断）。**拒绝复合命令不构成沙箱**——门禁执行即信任 dev 提供的仓库代码。
+2. **改动面越界**：在本票工作根比对 `git diff` 实际改动与 plan 白名单；超出但无行为变更且交审已声明 → 放行；改变行为 → revise。
 3. **规格忠实度**（task 带 `parent_spec` 时）：产出与 spec 决策逐条对照，偏离未入 spec = 不忠实。
 4. **正确性**：行为符合 DoD（对照 dev 交审的 DoD 自检逐条核验）。
 5. **安全性与可维护性**：权限、秘密、危险命令、越界写操作（对照分派边界）；复杂度（含过度设计，判据引用 CONTRACT.md §0「过度设计 / YAGNI」；判定命中 → revise，修法 = 删）、命名、注释。只读变更行——按交审附的 `git diff` 范围审，不全文重读（`CONTRACT.md` §9 ②）。

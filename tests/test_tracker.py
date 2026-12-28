@@ -33,7 +33,11 @@ def tearDownModule():
 
 
 def make_data(
-    task_id: str, status: str = "pending", ws: str = WS, gate: str | None = None
+    task_id: str,
+    status: str = "pending",
+    ws: str = WS,
+    gate: str | None = None,
+    worktree: str | None = None,
 ) -> dict:
     return {
         "id": task_id,
@@ -46,6 +50,7 @@ def make_data(
         "dod": "DoD",
         "output_path": "out.md",
         **({"gate": gate} if gate is not None else {}),
+        **({"worktree": worktree} if worktree is not None else {}),
     }
 
 
@@ -165,6 +170,7 @@ class GateFieldTest(SessionsDirMixin, unittest.TestCase):
                 "dod",
                 "output_path",
                 "gate",
+                "worktree",
             ),
         )
 
@@ -462,6 +468,22 @@ class SessionDirTest(SessionsDirMixin, unittest.TestCase):
         self.assertEqual(len(tracks), 1)
         self.assertEqual(T.load(tracks[0])["gate"], gate)
 
+    def test_new_with_worktree_option(self):
+        runner, app = self._runner()
+        wt = "/tmp/repo-led"
+        res = runner.invoke(
+            app,
+            [
+                "task", "new", "--task-name", "t1", "--objective", "o",
+                "--dod", "d", "--output", "out.md", "--ws", "w37",
+                "--worktree", wt,
+            ],
+        )
+        self.assertEqual(res.exit_code, 0, res.stdout + res.stderr)
+        tracks = list(T.glob_session_dir("w37").glob("*.task.md"))
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(T.load(tracks[0])["worktree"], wt)
+
     def test_new_gate_newline_rejected(self):
         runner, app = self._runner()
         res = runner.invoke(
@@ -691,6 +713,57 @@ class TrackerFilenameInvariantTest(SessionsDirMixin, unittest.TestCase):
         data = T.load(p)
         data["id"] = "w37-other"
         self.assertFalse(T.id_matches_filename(p, data))
+
+
+class WorktreeAndAtomicityTest(SessionsDirMixin, unittest.TestCase):
+    """FR7 / FR9 / FR10 / AC6–AC8: 可选 worktree 字段 + 原子建票 + 单活跃 session 目录自建串行化。"""
+
+    TID = "w37-20260828084854"
+
+    def test_worktree_roundtrip_and_set_status_preserves(self):
+        wt = "/srv/worktrees/coherd-coord"
+        T.write_new(make_data(self.TID, worktree=wt))
+        self.assertEqual(T.find_tracker(self.TID)["worktree"], wt)
+        T.set_status(self.TID, "active")
+        self.assertEqual(T.find_tracker(self.TID)["worktree"], wt)
+        self.assertIn(f"worktree: {wt}\n", Path(T.find_tracker(self.TID)["_path"]).read_text(encoding="utf-8"))
+
+    def test_legacy_without_worktree_is_empty(self):
+        p = T.write_new(make_data(self.TID))
+        self.assertEqual(T.load(p)["worktree"], "")
+
+    def test_invalid_worktree_rejected(self):
+        for bad in ("relative/path", "/a/b\nc", " /rel", 123):
+            with self.assertRaises(ValueError):
+                T.validate(make_data(self.TID, worktree=bad))
+
+    def test_write_new_exclusive_never_overwrites(self):
+        d = make_data(self.TID)
+        p = T.write_new(d)
+        before = p.read_text(encoding="utf-8")
+        with self.assertRaises(FileExistsError):
+            T.write_new(d | {"task_name": "clobber"})
+        self.assertEqual(before, p.read_text(encoding="utf-8"))
+
+    def test_concurrent_write_new_distinct_ids_no_clobber(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        ids = [f"w37-2026082808485{i}" for i in range(1, 6)]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            paths = list(pool.map(lambda tid: T.write_new(make_data(tid)), ids))
+        self.assertEqual(len(set(paths)), 5)
+        self.assertEqual(sorted(p.name for p in paths), sorted(f"{tid}.task.md" for tid in ids))
+        for tid in ids:
+            self.assertEqual(T.find_tracker(tid)["id"], tid)
+
+    def test_concurrent_session_dir_for_creates_single_directory(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            dirs = list(pool.map(lambda _: T.session_dir_for("w99", create=True), range(6)))
+        self.assertEqual(1, len(set(dirs)))
+        self.assertEqual(1, len([p for p in self.sessions.iterdir() if p.is_dir()]))
+        self.assertFalse(list(self.sessions.glob(".*.session.lock")))
 
 
 if __name__ == "__main__":

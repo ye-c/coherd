@@ -41,7 +41,7 @@
 - **改名范围**：watch-list 数据路径、`coherd watch-list` 命令名与数据文件名**不改**。
 - **加载方式**：`/skill:coherd orchestrator`（或短名别名 `orch`、兼容别名 `watcher`）——**仅角色名，不接 peer 参数**；加载器读到多余 peer 参数即报错停止加载（不做 simple 式的对端推断）。
 - **启动自动加载（只读，唯一定义处）**：加载时自动读取当前仓库 watch-list（不再有单独的「遗留检测 / check」用户可见步骤）——执行只读 `coherd watch-list load [--slug <slug>] [--json]`（cwd 派生 slug；**派生失败或非 git 目录 → 静默跳过启动加载，不报错、不猜路径**；`--slug` 可显式指定）。
-  - **载入范围**：仅 `meta` 关键字段（`owner_machine` / `ws` 等）+ `queue[]` 全量精简字段（`key` / `ref` / `state` / `ws` / `machine` / `mode` / `tracker` / `note`）；**不载入 `items[]` / `relations[]` 全量**。
+  - **载入范围**：仅 `meta` 关键字段（`owner_machine` / `ws` 等）+ `queue[]` 全量精简字段（`key` / `ref` / `state` / `ws` / `machine` / `mode` / `line` / `tracker` / `note`）；**不载入 `items[]` / `relations[]` 全量**。
   - **边界（一次性本地只读）**：**不算 tick**（tick 仍仅用户定时器或显式指令触发）；**不写任何字段**（含 `updated_at` / `last_verified_at` / `cooldown`）、**不发 peer 消息**、**不推进队列**（不开票、不改 state、不判闭环）；**不查外网/issue/CI**、**不调 `herdr agent list`**、**不读任务列表**。**启动快照 ≠ 进度视图**（进度唯一视图仍是 `coherd task list`，只属 tick / 用户触发）。
   - **输出与默认静默**：`status ∈ ok|missing|v1|invalid`；`ok/missing/v1/invalid` 均 exit 0（真 IO 异常才非零）；默认文本首 token `status=`、`--json` 结构化，字段含 `queue_count` / `next_ref`（数组序首个非 done）/ `owner_machine` / `mirror`（本机 `hostname -s` 小写与 `owner_machine` 字面比较）/ `notes_warn` / `error`；`--json` 附 `queue` 精简字段。**v2 ok + 本机 owner + 无 notes WARN → 完全静默零输出**（摘要仅载入上下文不打印；无开关）；仅异常 / WARN / 只读镜像给一行。
   - **异常分级**：
@@ -116,7 +116,9 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 - **数值（唯一定义处）**：巡检最小间隔 **30 分钟**、默认间隔 **1 小时**、同 peer 提醒冷却 **30 分钟**、一次 tick 对同一 peer 消息上限 **≤1 条**。
 - **低于最小间隔的处理**：定时器间隔低于最小间隔（30 分钟） → 提示用户并拒绝执行该 tick（不自行降频、不改间隔、不自行循环）；用户显式指令触发的单次 tick 不受最小间隔约束，但仍受冷却与每 tick 消息上限约束。
 - **无新增事实不发消息**；同一 peer 在冷却窗口内不重发（自主模式下『下一票请求』触发的该次开票除外，见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））；一次 tick 对同一 peer 至多 1 条消息。同 peer 最近提醒时间**持久化在 watch-list 元数据的「提醒冷却」字段**（字段形态与元数据节一致：`{ "<peer>": "<时间>" }`，随 watch-list 落盘，跨回合/重启有效）；重启后读回该字段判冷却。
-- **票闭环判定**：orchestrator 在 tick 内读任务进度列表（唯一进度视图）判定队列项闭环；禁止通过补发完工消息触发推进。自主运行模式下同一 tick 开下一票，且同一 tick 对同一 facilitator 至多 1 票；口令转达、后续票提醒占位与升级两档见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不改既有数值、不复制清单。收到 facilitator 单点「下一票请求」视同一次事件触发：该次开票豁免同 peer 冷却、不受定时最小间隔，仍以任务进度列表为权威，受同 tick 同 facilitator ≤1 票 / 同机同工作区 ≤1 active 约束；同一任务 id 的重复请求只开一次票（详见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））。
+- **票闭环判定**：orchestrator 在 tick 内读任务进度列表（唯一进度视图）判定队列项闭环；禁止通过补发完工消息触发推进。自主运行模式下按 `queue[]` 数组序扫描逐个评估可开票项：跳过有未解除 `depends_on`（含平台 blocked-by 证据形态）/ 隔离单元 `(machine, ws, line)` 占用 / 改动面可判重叠的项，**不队头阻塞**；**同一 tick 同一 facilitator 至多 1 票，不同 facilitator（不同线）可同 tick 各开 1 票**。口令转达、后续票提醒占位与升级两档见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不改既有数值、不复制清单。收到 facilitator 单点「下一票请求」视同一次事件触发：该次开票豁免同 peer 冷却、不受定时最小间隔，仍以任务进度列表为权威，受同 tick 同 facilitator ≤1 票 / 同 `(machine, ws, line)` ≤1 active 约束；同一任务 id 的重复请求只开一次票（详见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））。
+- **并行判据（自裁）**：可并行 = 无未解除 `depends_on` 边 + 从 issue 内容可判定与其它候选票改动面不重叠 + 目标隔离单元空闲 + 目标 facilitator 本 tick 未开过票；判不出改动面或依赖不清 → 串行（列不出即串行，不猜）。本期同 ws 至多 1 条 tri 线（`coord`）+ 1 条 simple 线（`led`），line 由 orchestrator 写入/补齐（见「queue[]」）。
+- **并行 active 的 tracker 指针与状态转换顺序（FR14）**：并行模式下 active 队列项必须带非空 `tracker` 指针且指向真实任务记录。开票时该项保持 `queued`（或先置 active 但同批回填），收到 facilitator 开票回执 / 开工 ack 拿到 task id 后**一次写入 `queue[].tracker` 并置 `active`**；禁止出现「active 且空 tracker」瞬时态，无指针不得作为可并行 active 项存在。facilitator 精筛白名单冲突 → `coherd notify` 置 blocked（附 note），不自改队列（定位见 `roles/coordinator.md` / `roles/led.md`）。
 - **不自建定时器**：无用户配置的定时器时 orchestrator 不自行建定时器；若经用户授权自建周期任务，须先向用户报一行（间隔 + 删除方式），用户可自行删除。
 
 ## 环节命令映射（orchestrator 相关行）
@@ -181,12 +183,15 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 | `ws` | 是 | 目标 workspace 短号 |
 | `machine` | 是 | 目标执行机器（非空串，`hostname -s` 短名；与 `meta.owner_machine` 分属路由轴/写权轴） |
 | `mode` | 是 | 仅 `tri` / `simple`（决定路由收件人：`tri` → coordinator、`simple` → led） |
-| `tracker` | 否 | 任务标识**指针**（只存标识，不复制任务进度/状态；票进度只读任务进度列表） |
+| `line` | 否 | 线稳定短键（非空，仅 `[a-z0-9_-]`；缺省按空串 = 旧单线语义；隔离单元第三轴；**orchestrator 写入/补齐**） |
+| `tracker` | 否 | 任务标识**指针**（只存标识，不复制任务进度/状态；票进度只读任务进度列表；并行 active 必填，见「定时巡检」） |
 | `note` | 否 | 备注；`blocked` 时**必须非空** |
 | `updated_at` | 是 | 更新时间 |
 
 - **优先级 = 数组顺序**，不另设优先级字段。
-- **不变量**：同一 **`(machine, ws)`** 同时至多 1 个 `active`（多机默认 label 同名时互不误伤）；`blocked` 必须带非空 `note`；`done` 按 **72 小时 ∩ ≤20 条**滚动淘汰。
+- **不变量（隔离单元）**：同一 **`(machine, ws, line)`** 同时至多 1 个 `active`（单机同 ws 不同 line 可并行，多机默认 label 同名时互不误伤）；同一 **`(machine, ws)`** 出现多个 `active` 时**每个 active 必须带非空 `line`**（同 ws 多 active 必带非空 line，与 spec 一致，不引入未定义条款）；`blocked` 必须带非空 `note`；`done` 按 **72 小时 ∩ ≤20 条**滚动淘汰。
+- **line 赋值与补齐规则**：orchestrator 写队列项时必须写 `line`——缺省按 `mode` 映射（`tri` → `coord`，`simple` → `led`），用户 / issue 显式指定时用指定短键；旧无 `line` 项在被置 `active` 前由 orchestrator 补齐 `line`，未补齐不得置 `active`。本期同 ws 至多 1 条 tri 线 + 1 条 simple 线。
+- **校验边界**：`coherd watch-list check` 只校验隔离单元不变量与同 ws 多 active 必带 line；**同 mode 双 line 属契约禁止、由 orchestrator 自守，不做 CLI 校验**（同 mode 两条线不同短键可绕过机检）。line 不进 agent 名（保持 `${ws}-<role>`）、不进开票正文（开票限权不变）。
 
 #### `actions[]`（常设动作审计）
 
@@ -203,7 +208,7 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 
 #### 校验与一次性迁移
 
-- **校验命令**：`coherd watch-list check --file <候选路径>` 对候选文件强制 **v2 结构不变量**（顶层必填字段、`queue[]` 与 `actions[]` 的枚举/必填/条件必填/同 **`(machine, ws)`** ≤1 active/blocked 非空 note/ref 语法/sha 格式）；**滚动窗口与条数上限（72 小时 ∩ ≤20 条）不在 CLI 校验内**，由 tick / 人工维护。
+- **校验命令**：`coherd watch-list check --file <候选路径>` 对候选文件强制 **v2 结构不变量**（顶层必填字段、`queue[]` 与 `actions[]` 的枚举/必填/条件必填/`line` 格式/同 **`(machine, ws, line)`** ≤1 active + 同 ws 多 active 必带非空 `line`/blocked 非空 note/ref 语法/sha 格式）；**滚动窗口与条数上限（72 小时 ∩ ≤20 条）不在 CLI 校验内**，由 tick / 人工维护。
 - **旧数据一次性迁移**：**机械骨架迁移 = `coherd watch-list migrate --file <path> --owner-machine <name>`**（仅 v1；保真 `meta`/`items`/`relations` 与 `notes`，补空 `queue[]`/`actions[]` + `schema_version: 2` + `meta.owner_machine`；已是 v2 幂等提示 exit 0；坏 JSON / 其它版本报错不动原文件）。**队列语义填充、归属机器确认仍归 orchestrator / 人工**；**migrate 不自动改 notes**。顺序：**旧文件先备份 `.bak`（覆盖式，备份先行，改名 `.bak` 留底）→ 候选校验通过 → 原子替换**；校验或写失败**不落新文件**，旧文件保持（可从 `.bak` 还原），规范数据文件保持原样。
 - **不做 v1 双读**；缺字段 / 版本不符明确报错。迁移后查看命令只读新数据，**无并存双读**；失败**不回退旧缓存**。
 - 旧 markdown→JSON 时代的一次性迁移流程**已废弃**（不再是有效迁移定义，本文件只以上述 v2 迁移为准）。

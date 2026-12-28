@@ -280,7 +280,60 @@ case_t12() { # 测试树类名直扫入口（不依赖 unittest 收集，故守�
   eq "直扫输出无 duplicate 行" "0" "$(grep -cF -- 'duplicate top-level class' "$out")"
 }
 
-printf 'coherd simple 模式冒烟 T2–T12 (fake herdr, HOME 隔离, work=%s)\n' "$WORK"
+case_t13() { # -f/--full 全开模式 (AC9 / AC13)
+  printf '\n== T13: -f/--full 全开装配 + 双契约分流 + 辅助空 tab\n'
+  state t13a; local st="$COHERD_SMOKE_STATE" sess
+  run_coherd full1 -f "$WORK/repo" full1 \
+    || { bad "coherd -f 启动非 0: $(cat "$st/out-full1")"; return; }
+  eq "-f: tab create 6 次 (rev/exec/led/dev/libero/orchestrator)" "6" "$(cnt x "$st/tabcnt")"
+  eq "-f: pane run 5 条 (coord/rev/exec/led/dev)" "5" "$(wc -l <"$st/runs" | tr -d ' ')"
+  eq "-f: renames 5 条" "5" "$(wc -l <"$st/renames" | tr -d ' ')"
+  eq "-f: tab 标签顺序" "rev|pane-tab-1
+exec|pane-tab-2
+led|pane-tab-3
+dev|pane-tab-4
+libero|pane-tab-5
+orchestrator|pane-tab-6" "$(cat "$st/tab_labels")"
+  eq "-f: agent 名无 line 段" "5" "$(awk -F'|' '{print $2}' "$st/renames" | grep -cE '^wfull1-(coordinator|reviewer|executor|led|dev)$')"
+  eq "-f: 辅助角色不 spawn" "0" "$(grep -cE 'libero-cli|orchestrator-cli' "$st/runs" || true)"
+  contains "-f: coord brief 指 CONTRACT.md" "CONTRACT.md" "$st/brief_wfull1-coordinator"
+  contains "-f: coord brief 回执 §7 D10" "CONTRACT §7 D10" "$st/brief_wfull1-coordinator"
+  eq "-f: coord brief 不含 CONTRACT-simple" "0" "$(grep -cF -- 'CONTRACT-simple' "$st/brief_wfull1-coordinator")"
+  contains "-f: executor brief 指 CONTRACT.md" "CONTRACT.md" "$st/brief_wfull1-executor"
+  contains "-f: reviewer brief 回执 §7 D10" "CONTRACT §7 D10" "$st/brief_wfull1-reviewer"
+  contains "-f: led brief 指 CONTRACT-simple.md" "CONTRACT-simple.md" "$st/brief_wfull1-led"
+  contains "-f: led brief 回执 CONTRACT-simple §2" "CONTRACT-simple §2" "$st/brief_wfull1-led"
+  contains "-f: dev brief 指 CONTRACT-simple.md" "CONTRACT-simple.md" "$st/brief_wfull1-dev"
+  contains "-f: dev brief standby 指向 led" 'coherd notify wfull1-led "standby"' "$st/brief_wfull1-dev"
+  contains "-f: executor brief standby 指向 coord" 'coherd notify wfull1-coordinator "standby"' "$st/brief_wfull1-executor"
+  sess="$(ls -d "$HOME"/.config/coherd/sessions/wfull1-* 2>/dev/null | head -1)"
+  eq "-f: 共用单一 session 目录" "1" "$(ls -d "$HOME"/.config/coherd/sessions/wfull1-* 2>/dev/null | wc -l | tr -d ' ')"
+  contains "-f: brief 指向共用 session" "session $sess" "$st/brief_wfull1-coordinator"
+  contains "-f: dev brief 指向同一 session" "session $sess" "$st/brief_wfull1-dev"
+
+  state t13b; st="$COHERD_SMOKE_STATE"
+  run_coherd full2 -f -e 2 "$WORK/repo" full2 \
+    || { bad "coherd -f -e 2 启动非 0: $(cat "$st/out-full2")"; return; }
+  eq "-f -e 2: tab create 7 次" "7" "$(cnt x "$st/tabcnt")"
+  eq "-f -e 2: pane run 6 条" "6" "$(wc -l <"$st/runs" | tr -d ' ')"
+  eq "-f -e 2: renames 6 条" "6" "$(wc -l <"$st/renames" | tr -d ' ')"
+  eq "-f -e 2: exec-1/exec-2 命名" "2" "$(grep -cE '\|wfull2-executor-[12]$' "$st/renames")"
+
+  state t13c; st="$COHERD_SMOKE_STATE"
+  run_coherd conflict -f -s "$WORK/repo" full3 && bad "-f -s 应报错退出" || ok "-f -s 报错退出 (exit≠0)"
+  contains "-f -s: 报错含互斥提示" "互斥" "$st/out-conflict"
+  eq "-f -s: 未 create workspace" "0" "$(cnt x "$st/createcnt")"
+
+  # 缺任一契约文件时 fail-closed (不建 workspace)
+  state t13d; st="$COHERD_SMOKE_STATE"
+  mv "$HOME/.config/coherd/CONTRACT-simple.md" "$HOME/.config/coherd/CONTRACT-simple.md.hold"
+  run_coherd missing -f "$WORK/repo" full4 && bad "-f 缺 CONTRACT-simple 应报错" || ok "-f 缺 CONTRACT-simple 报错退出"
+  contains "-f 缺契约报错点名文件" "CONTRACT-simple.md" "$st/out-missing"
+  eq "-f 缺契约: 未 create workspace" "0" "$(cnt x "$st/createcnt")"
+  mv "$HOME/.config/coherd/CONTRACT-simple.md.hold" "$HOME/.config/coherd/CONTRACT-simple.md"
+}
+
+printf 'coherd simple 模式冒烟 T2–T13 (fake herdr, HOME 隔离, work=%s)\n' "$WORK"
 case_t2
 case_t3
 case_t4
@@ -292,9 +345,10 @@ case_t9
 case_t10
 case_t11
 case_t12
+case_t13
 
 if [ "$FAILED" = 0 ]; then
-  printf '\nALL PASS (T2–T12)\n'
+  printf '\nALL PASS (T2–T13)\n'
 else
   printf '\nFAILED — 见上方 FAIL 行\n'
 fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # coherd — 从零拉起 herdr 多 agent 协作集群
 #
-# 用法: coherd [init] [-s|--simple] [-p|--portrait|-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
+# 用法: coherd [init] [-s|--simple] [-f|--full] [-p|--portrait|-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
 #   init  强制(重)建: 该 label 的 workspace 已存在则先关闭再走正常创建; 不存在则等价普通创建
 #   REPO  目标仓库目录 (默认 $PWD)
 #   LABEL workspace 标签   (默认 repo basename)
@@ -17,6 +17,10 @@
 # 双角色简易模式: -s/--simple → led(检查者: 协调+审查合一) + dev(执行者) 两 tab (1 led / 2 dev)
 #   命令: COHERD_LED_CMD / COHERD_DEV_CMD; 未设置时回退 led→COHERD_COORDINATOR_CMD→pi, dev→COHERD_EXECUTOR_CMD→omp
 #   契约: CONTRACT-simple.md + led.md / dev.md (三角色模式零改动, 两模式以 -s 切换)
+#
+# 全开模式: -f/--full → 单 workspace 拉起全部槽位 agent (coord/exec(s)/rev/led/dev) + libero/orchestrator 两个空 tab
+#   与 -s 互斥, 可与 -e N 组合 (缺省 1); 强制 tabs; 共享同一 ws 与同一 session 目录;
+#   三角色槽位读 CONTRACT.md / 回执 §7 D10, simple 槽位读 CONTRACT-simple.md / 回执 §2; 两份契约均须存在
 #
 # 布局:  默认横屏; 需竖屏时传 -p/--portrait, 需每角色独立 tab 时传 -t/--tabs (均为无赋值 flag)。
 #   不做几何自动检测 (headless 场景拿不到真实屏幕, 自动判横竖不可靠)
@@ -67,9 +71,10 @@ show_usage() { # 精简 usage (不吐整个文件头源码)
   cat <<'EOF'
 coherd — 从零拉起 herdr 多 agent 协作集群
 
-用法: coherd [init] [-s|--simple] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
+用法: coherd [init] [-s|--simple] [-f|--full] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
   init            强制重建同 label 集群; 普通调用幂等 focus+exit
   -s, --simple    双角色简易模式 (led / dev 两 tab, 恒 tabs 无需 -t); 契约 CONTRACT-simple.md; -p 忽略并告警
+  -f, --full      全开模式 (coord/exec(s)/rev/led/dev 全拉起 + libero/orchestrator 两个空 tab); 与 -s 互斥, 可与 -e N 组合; 强制 tabs, -p/-t 忽略; 两份契约均须存在
   -p, --portrait  竖屏布局 (默认横屏); -t 时忽略
   -t, --tabs      每角色独立 tab (普通模式 1 coord / 2 rev / 3 exec / 4 libero 手动 / 5 orchestrator 手动); 与 -p 互斥, 优先 tabs; simple 模式恒 tabs, 此 flag 冗余
   -e, --executors 启动执行者数量 (1–8, 默认 1; N≥2 强制 tabs); 与 -s 互斥
@@ -97,6 +102,7 @@ EOF
 
 INIT=0
 SIMPLE=0
+FULL=0
 PORTRAIT=0
 TABS=0
 EXECUTORS=1
@@ -107,6 +113,7 @@ while [ "$#" -gt 0 ]; do
     -h|--help) show_usage; exit 0 ;;
     init)      INIT=1; shift ;;
     -s|--simple) SIMPLE=1; shift ;;
+    -f|--full) FULL=1; shift ;;
     -p|--portrait) PORTRAIT=1; shift ;;
     -t|--tabs) TABS=1; shift ;;
     -e|--executors) [ -n "${2:-}" ] || { echo "coherd: -e/--executors 需要参数 (1–8 的整数)" >&2; exit 1; }
@@ -136,9 +143,19 @@ if [ "$SIMPLE" = 1 ] && [ "$EXECUTORS" -gt 1 ]; then
   echo "coherd: -s (simple 模式) 不支持多执行者 (-e $EXECUTORS)" >&2
   exit 1
 fi
+# full 与 simple 互斥; 允许与 -e N 组合
+if [ "$FULL" = 1 ] && [ "$SIMPLE" = 1 ]; then
+  echo "coherd: -f (全开模式) 与 -s (simple 模式) 互斥" >&2
+  exit 1
+fi
 # simple 恒 tabs, -p 无意义
 if [ "$SIMPLE" = 1 ] && [ "$PORTRAIT" = 1 ]; then
   echo "coherd: -s 模式下 -p 无意义 (simple 恒两 tab), 已忽略" >&2
+  PORTRAIT=0
+fi
+# full 恒 tabs, -p/-t 忽略
+if [ "$FULL" = 1 ] && [ "$PORTRAIT" = 1 ]; then
+  echo "coherd: -f 模式下 -p 无意义 (全开恒 tabs), 已忽略" >&2
   PORTRAIT=0
 fi
 # 多执行者强制 tabs, -p 无意义
@@ -153,12 +170,9 @@ LABEL="${2:-$(basename "$REPO")}"
 CONF="${COHERD_CONF:-$HOME/.config/coherd/coherd.conf}"
 CONTRACT_SIMPLE="$HOME/.config/coherd/CONTRACT-simple.md"
 CONTRACT="$HOME/.config/coherd/CONTRACT.md"
-# simple 模式的事实源是 CONTRACT-simple.md (brief 指路 + 存在性检查都跟随模式)
+# simple 模式的事实源是 CONTRACT-simple.md; full 模式两份契约并存, 按角色分流 (brief 指路 + 存在性检查)
 if [ "$SIMPLE" = 1 ]; then
   CONTRACT="$CONTRACT_SIMPLE"
-  RECEIPT_REF="CONTRACT-simple §2 (唯一权威)"
-else
-  RECEIPT_REF="CONTRACT §7 D10 (唯一权威)"
 fi
 DETECT_TIMEOUT=120 # pane run 后 herdr 识别 agent + rename 的总超时 (s)
 BRIEF_GRACE=15     # 阶段7 brief 送达确认: 每轮宽限等待 seq 涨的秒数 (s)
@@ -259,13 +273,36 @@ resolve_cmd() { # role 名 → 命令字符串
 if [ "$SIMPLE" = 1 ]; then
   LED_CMD="$(resolve_cmd led)"
   DEV_CMD="$(resolve_cmd dev)"
+elif [ "$FULL" = 1 ]; then
+  COORD_CMD="$(resolve_cmd coordinator)"
+  EXEC_CMD="$(resolve_cmd executor)"
+  REV_CMD="$(resolve_cmd reviewer)"
+  LED_CMD="$(resolve_cmd led)"
+  DEV_CMD="$(resolve_cmd dev)"
 else
   COORD_CMD="$(resolve_cmd coordinator)"
   EXEC_CMD="$(resolve_cmd executor)"
   REV_CMD="$(resolve_cmd reviewer)"
 fi
 
-[ -f "$CONTRACT" ] || die "缺 $CONTRACT (公共契约) — 先跑 install.sh 或手动拷贝 roles/CONTRACT.md"
+_contract_for_role() { # 角色名 → 该角色公共契约路径 (full 模式按角色分流)
+  case "$1" in
+    led|dev) printf '%s' "$CONTRACT_SIMPLE" ;;
+    *)       printf '%s' "$CONTRACT" ;;
+  esac
+}
+_receipt_ref_for_role() { # 角色名 → 回执唯一权威指针
+  case "$1" in
+    led|dev) printf '%s' "CONTRACT-simple §2 (唯一权威)" ;;
+    *)       printf '%s' "CONTRACT §7 D10 (唯一权威)" ;;
+  esac
+}
+if [ "$FULL" = 1 ]; then
+  [ -f "$CONTRACT" ] || die "缺 $CONTRACT (公共契约) — 先跑 install.sh 或手动拷贝 roles/CONTRACT.md"
+  [ -f "$CONTRACT_SIMPLE" ] || die "缺 $CONTRACT_SIMPLE (simple 公共契约) — 先跑 install.sh 或手动拷贝 roles/CONTRACT-simple.md"
+else
+  [ -f "$CONTRACT" ] || die "缺 $CONTRACT (公共契约) — 先跑 install.sh 或手动拷贝 roles/CONTRACT.md"
+fi
 
 # ── 1. 确保 herdr server (常驻 daemon; bare shell 下 CLI 走 socket) ──
 # 注意: `herdr status` 在 server 未运行时退出码仍是 0, 必须解析 --json
@@ -326,6 +363,21 @@ if [ "$SIMPLE" = 1 ]; then
   LED_NAME="${WS_SLUG}-led"
   DEV_NAME="${WS_SLUG}-dev"
   info "agent 命名: $LED_NAME / $DEV_NAME"
+elif [ "$FULL" = 1 ]; then
+  COORD_NAME="${WS_SLUG}-coordinator"
+  REV_NAME="${WS_SLUG}-reviewer"
+  LED_NAME="${WS_SLUG}-led"
+  DEV_NAME="${WS_SLUG}-dev"
+  if [ "$EXECUTORS" -eq 1 ]; then
+    EXEC_NAME="${WS_SLUG}-executor"
+    EXEC_NAMES=("$EXEC_NAME")
+  else
+    EXEC_NAMES=()
+    for (( i = 1; i <= EXECUTORS; i++ )); do
+      EXEC_NAMES+=("${WS_SLUG}-executor-${i}")
+    done
+  fi
+  info "agent 命名: $COORD_NAME / ${EXEC_NAMES[*]} / $REV_NAME / $LED_NAME / $DEV_NAME (无 line 段)"
 elif [ "$EXECUTORS" -eq 1 ]; then
   COORD_NAME="${WS_SLUG}-coordinator"
   EXEC_NAME="${WS_SLUG}-executor"
@@ -370,6 +422,24 @@ if [ "$SIMPLE" = 1 ]; then
   herdr tab rename "$ROOT_TAB" led >/dev/null 2>&1 || true
   DEV_PANE="$(TAB dev)"             # tab#2
   info "布局: tabs (led=$LED_PANE / dev=$DEV_PANE)"
+elif [ "$FULL" = 1 ]; then
+  COORD_PANE="$ROOT"                # root tab(#1) 已建, pane=coordinator
+  ROOT_TAB="$(jqr '.result.workspace.active_tab_id' "$(herdr workspace get "$WS")")"
+  herdr tab rename "$ROOT_TAB" coord >/dev/null 2>&1 || true
+  REV_PANE="$(TAB rev)"
+  EXEC_PANES=()
+  for (( i = 1; i <= EXECUTORS; i++ )); do
+    if [ "$EXECUTORS" -eq 1 ]; then
+      EXEC_PANES+=("$(TAB exec)")
+    else
+      EXEC_PANES+=("$(TAB "exec-${i}")")
+    fi
+  done
+  LED_PANE="$(TAB led)"
+  DEV_PANE="$(TAB dev)"
+  LIBERO_PANE="$(TAB libero)"       # 辅助角色: 空 tab, 不 spawn
+  ORCH_PANE="$(TAB orchestrator)"   # 辅助角色: 空 tab, 不 spawn
+  info "布局: full tabs (coord=$COORD_PANE / rev=$REV_PANE / execs=${EXEC_PANES[*]} / led=$LED_PANE / dev=$DEV_PANE / libero=$LIBERO_PANE 手动 / orchestrator=$ORCH_PANE 空, 均不 spawn)"
 elif [ "$EXECUTORS" -gt 1 ]; then
   COORD_PANE="$ROOT"                # root tab(#1) 已建, pane=coordinator
   ROOT_TAB="$(jqr '.result.workspace.active_tab_id' "$(herdr workspace get "$WS")")"
@@ -406,6 +476,8 @@ else
 fi
 if [ "$SIMPLE" = 1 ]; then
   info "布局: led=$LED_PANE dev=$DEV_PANE"
+elif [ "$FULL" = 1 ]; then
+  info "布局: coordinator=$COORD_PANE reviewer=$REV_PANE executors=${EXEC_PANES[*]} led=$LED_PANE dev=$DEV_PANE"
 elif [ "$EXECUTORS" -gt 1 ]; then
   info "布局: coordinator=$COORD_PANE reviewer=$REV_PANE executors=${EXEC_PANES[*]}"
 else
@@ -422,6 +494,18 @@ if [ "$SIMPLE" = 1 ]; then
   ROLE_NAMES=("$LED_NAME" "$DEV_NAME")
   ROLE_PANES=("$LED_PANE" "$DEV_PANE")
   ROLE_CMDS=("$LED_CMD" "$DEV_CMD")
+elif [ "$FULL" = 1 ]; then
+  ROLE_NAMES=("$COORD_NAME" "$REV_NAME")
+  ROLE_PANES=("$COORD_PANE" "$REV_PANE")
+  ROLE_CMDS=("$COORD_CMD" "$REV_CMD")
+  for (( i = 0; i < EXECUTORS; i++ )); do
+    ROLE_NAMES+=("${EXEC_NAMES[$i]}")
+    ROLE_PANES+=("${EXEC_PANES[$i]}")
+    ROLE_CMDS+=("$EXEC_CMD")
+  done
+  ROLE_NAMES+=("$LED_NAME" "$DEV_NAME")
+  ROLE_PANES+=("$LED_PANE" "$DEV_PANE")
+  ROLE_CMDS+=("$LED_CMD" "$DEV_CMD")
 elif [ "$EXECUTORS" -gt 1 ]; then
   ROLE_NAMES=("$COORD_NAME" "$REV_NAME")
   ROLE_PANES=("$COORD_PANE" "$REV_PANE")
@@ -539,7 +623,7 @@ _brief() { # 身份+名字 + 双@指路 + session + 契约指纹 + 启动白名�
   # 启动段写白名单不写黑名单: 只列要做的动作, 未列的一律不做。
   # 实测教训: 写"(非 intercom 工具)"仍会被双发 —— LLM 走完 bash 再顺手补一条 intercom 确认;
   # 写"用 bash 执行"仍会被丢 background —— 命令快也怕挂。两条一律改为硬约束行内注解。
-  local _boot _fp; case "$1" in
+  local _boot _fp _rc="$(_contract_for_role "$1")" _rr="$(_receipt_ref_for_role "$1")"; case "$1" in
     executor|reviewer) _boot="启动只做这 2 件事, 做完立即转 idle 待机, 其余一律不做:
 1) 读上面两个文件
 2) bash 工具前台执行: coherd notify $COORD_NAME \"standby\"
@@ -565,11 +649,11 @@ _brief() { # 身份+名字 + 双@指路 + session + 契约指纹 + 启动白名�
 不回复、不确认、不发任何消息, 直接结束本回合。" ;;
   esac
   # 契约指纹: 让人一眼看出 agent 读的那份 (~/.config/coherd/) 是否与 repo 漂移
-  _fp="$(_contract_fp "$CONTRACT")"
+  _fp="$(_contract_fp "$_rc")"
   [ -n "$_fp" ] && _fp="
 $_fp"
   printf '你是 %s · agent 名 %s\n公共契约 @%s\n角色细节 @%s\nsession %s\n临时目录: %s%s\n\n%s\n回执: %s' \
-    "$1" "$2" "$CONTRACT" "$(_role_doc "$1")" "$SESSION_DIR" "$SESSION_TMP" "$_fp" "$_boot" "$RECEIPT_REF"
+    "$1" "$2" "$_rc" "$(_role_doc "$1")" "$SESSION_DIR" "$SESSION_TMP" "$_fp" "$_boot" "$_rr"
 }
 # 送达确认: 用 state_change_seq 有界重投递。先取三角色基线 seq (agent get 失败→空串),
 # 第1轮 sleep BRIEF_GRACE 后统一 send-keys enter 提交框内文本, 第2轮重读 seq 验消费(涨=已消费);
@@ -584,6 +668,15 @@ _seq_roles=() _seq_names=()
 if [ "$SIMPLE" = 1 ]; then
   _seq_roles=("led" "dev")
   _seq_names=("$LED_NAME" "$DEV_NAME")
+elif [ "$FULL" = 1 ]; then
+  _seq_roles=("coordinator" "reviewer")
+  _seq_names=("$COORD_NAME" "$REV_NAME")
+  for (( i = 0; i < EXECUTORS; i++ )); do
+    _seq_roles+=("executor")
+    _seq_names+=("${EXEC_NAMES[$i]}")
+  done
+  _seq_roles+=("led" "dev")
+  _seq_names+=("$LED_NAME" "$DEV_NAME")
 elif [ "$EXECUTORS" -gt 1 ]; then
   _seq_roles=("coordinator" "reviewer")
   _seq_names=("$COORD_NAME" "$REV_NAME")
@@ -669,6 +762,8 @@ unset _n _i _n_roles _round _all_done _st_blocked _seq_roles _seq_names _seq_bas
 
 if [ "$SIMPLE" = 1 ]; then
   info "集群就绪: workspace=$WS  simple=两角色  led=$LED_PANE  dev=$DEV_PANE  (契约见 $CONTRACT + led.md/dev.md)"
+elif [ "$FULL" = 1 ]; then
+  info "集群就绪: workspace=$WS  full=全开  coord=$COORD_PANE rev=$REV_PANE execs=${EXEC_PANES[*]} led=$LED_PANE dev=$DEV_PANE  libero=$LIBERO_PANE(手动, 不 spawn) orchestrator=$ORCH_PANE(空 tab, 不 spawn)  (契约见 $CONTRACT / $CONTRACT_SIMPLE + per-role)"
 elif [ "$EXECUTORS" -gt 1 ]; then
   info "集群就绪: workspace=$WS  tabs=coord:$COORD_PANE rev:$REV_PANE execs:${EXEC_PANES[*]}  libero=$LIBERO_PANE(手动, 不 spawn)  orchestrator=$ORCH_PANE(空 tab, 不 spawn)  (契约见 $CONTRACT + per-role)"
 elif [ "$TABS" = 1 ]; then

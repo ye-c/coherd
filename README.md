@@ -2,7 +2,7 @@
 
 coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活、一个审查。编排逻辑已内置，配好 backend 即用。
 
-也提供**双角色简易模式**（`coherd -s`）：led（协调+审查合一）+ dev（执行）两 pane，代价是没有独立第二意见（见下文）。
+也提供**双角色简易模式**（`coherd -s`）：led（协调+审查合一）+ dev（执行）两 pane，代价是没有独立第二意见（见下文）；**全开模式**（`coherd -f/--full`）一键拉起同一 workspace 内全部已配置槽位（coordinator / executor(s) / reviewer / led / dev），并为 libero / orchestrator 预留两个空 tab（不 spawn，由用户手动加载），支持同 ws 多线并行。
 
 > ⚠️ 安全须知：本 repo 不提供任何 agent wrapper、不绕过任何权限确认。agent 的权限与密钥由你自己的 CLI 配置负责，详见下文"安全"与 roles/reviewer.md。
 
@@ -69,10 +69,11 @@ export COHERD_REVIEWER_CMD=~/bin/my-reviewer-cli
 ## 用法
 
 ```bash
-coherd [init] [-s|--simple] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
+coherd [init] [-s|--simple] [-f|--full] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
 # REPO 仓库目录（默认当前目录）；LABEL workspace 标签（默认仓库名）
 # init 强制(重)建：同 label 已存在时先关闭再重建（CONTRACT.md/brief/agent 配置改动后重启用）；不存在则等同普通创建
 # -s / --simple   双角色简易模式：led（检查者）/ dev（执行者）两个 tab；-p 在该模式下无意义（忽略并告警）
+# -f / --full     全开模式：全部槽位 agent（coord/exec(s)/rev/led/dev）+ libero/orchestrator 两个空 tab；与 -s 互斥，可与 -e N 组合；强制 tabs；需两份契约齐备
 # -p / --portrait 竖屏布局（默认横屏，无需赋值，存在即启用）
 # -t / --tabs     每角色独立 tab（1 coord / 2 rev / 3 exec / 4 libero 手动 / 5 orchestrator）；与 -p 互斥，tabs 优先；-s 恒用 tab，此 flag 冗余
 # -e / --executors 启动执行者数量（1–8，默认 1；N≥2 时强制 tabs 布局）；与 -s 互斥
@@ -95,6 +96,8 @@ coherd -p ~/code/myapp mylabel      # 竖屏 + 自定义标签
 coherd -t ~/code/myapp              # 每角色独立 tab（含手动 libero、空 orchestrator tab）
 coherd -e 3 ~/code/myapp            # 启动 3 个 executor 并行集群（强制 tabs）
 coherd -s ~/code/myapp              # 双角色简易模式（led / dev 两个 tab）
+coherd -f ~/code/myapp              # 全开模式（全部槽位 + 辅助两个空 tab）
+coherd -f -e 3 ~/code/myapp         # 全开模式 + 3 个 executor（强制 tabs）
 coherd init ~/code/myapp            # 强制重建同 label 集群（已存在先关闭）
 ```
 
@@ -108,7 +111,7 @@ tracker：
 
 ```bash
 coherd task new -t "任务名" -o "目标 + 为什么" -d "可验证完成定义" --output "产出路径"
-#   可选: --ws / --status pending|active|done / --body / --parent-spec <spec id> / --gate <单行命令>
+#   可选: --ws / --status pending|active|done / --body / --parent-spec <spec id> / --gate <单行命令> / --worktree <绝对路径>
 #   → 写 ~/.config/coherd/sessions/<session>/<id>.task.md 并打印路径
 coherd task list [--ws <ws>] [--status <状态>] [--all]   # 摘要：id / status / 建日 / task_name
 #   缺省作用域 = 当前 ws（HERDR_WORKSPACE_ID），--all 跨 ws；缺省折叠 done 为一行计数，归档用 --status done
@@ -116,7 +119,7 @@ coherd task show <ID>                            # 完整 tracker（frontmatter 
 coherd task status <ID> --set pending|active|done
 ```
 
-tracker ID 格式 `<ws>-<14位秒时间戳>-<2位序号>`（UTC `YYYYMMDDHHMMSS` + `01`–`99`；同 ws 同秒重复创建时序号递增），如 `wr1-20261120055148-01`。
+tracker ID 格式 `<ws>-<14位秒时间戳>-<2位序号>`（UTC `YYYYMMDDHHMMSS` + `01`–`99`；同 ws 同秒重复创建时序号递增），如 `wr1-20261120055148-01`。可选 `worktree`（`--worktree <绝对路径>`）记录本票工作根（多线并行时指向该线工作树；空 = 仓库根），门禁/审查/diff 与 HEAD 比对均以此为准（定义处 `CONTRACT.md` §3 gate 条）。
 
 消息（两者都写 session `events.log` 审计，正文只写 body——`[` 开头的自造前缀会被 CLI 拒绝）：
 

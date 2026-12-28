@@ -632,7 +632,7 @@ class QueueDataContractV2Test(unittest.TestCase):
 
     def test_queue_invariants(self):
         self.assertIn("优先级 = 数组顺序", self.doc)
-        self.assertIn("同一 **`(machine, ws)`** 同时至多 1 个 `active`", self.doc)
+        self.assertIn("同一 **`(machine, ws, line)`** 同时至多 1 个 `active`", self.doc)
         self.assertIn("`blocked` 必须带非空 `note`", self.doc)
 
     def test_tracker_is_pointer_only(self):
@@ -902,8 +902,8 @@ class OrchestratorContractDetailGuardTest(unittest.TestCase):
         for anchor in (
             "`owner_machine`（必填非空串：本 watch-list 文件的唯一写者机器",
             "| `machine` | 是 | 目标执行机器",
-            "同一 **`(machine, ws)`** 同时至多 1 个 `active`",
-            "同 **`(machine, ws)`** ≤1 active",
+            "同一 **`(machine, ws, line)`** 同时至多 1 个 `active`",
+            "同 ws 多 active 必带非空 `line`",
             "支持双机快照同步，但单机单写者 / 只读镜像",
         ):
             self.assertIn(anchor, self.doc)

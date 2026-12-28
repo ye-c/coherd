@@ -24,6 +24,9 @@
 | spec / 规格 | coordinator 产的 What 层权威工件，落平铺 `<id>.spec.md`：行为契约、领域模型、不变量、边界与非目标、决策清单（命名引用，如 D1）、验收标准；**不含文件路径、语言、库名**。与 plan 一一对应且共用同一标识；executor 实现与 reviewer 审查的共同事实源，tracker 以 `parent_spec` FK 追溯 | §3 |
 | plan / 方案 | spec 对应的唯一 How 层工件（1:1，共用同一标识，落平铺 `<id>.plan.md`）：现状差异分析、架构调整、**改动文件白名单**、迁移与回滚；executor 改动面的唯一权威 | §3 |
 | gate / 门禁 | 任务记录可携带的**单行**验证命令（非必填）；执行语义、三类分流与执行边界见 §3 / §4 | §3/§4 |
+| line / 线 | 同一 ws 内一条独立执行线的稳定短键（非空，仅小写字母/数字/下划线/连字符）；队列项可选字段，缺省按空串 = 旧单线语义；隔离单元 = `(machine, ws, line)`，同 `(machine, ws)` 多 active 必带非空 line；取值范围、赋值与补齐规则唯一定义处 `roles/orchestrator.md` §queue | §3/`orchestrator.md` |
+| 本票工作根 | 某票门禁/审查执行与 diff/HEAD 比对的工作目录：任务记录 `worktree` 非空取该目录，否则仓库根；由任务记录机读取得，不靠消息文本。唯一定义处 §3 gate 条 | §3 |
+| 主线基线 | 切票分支所依据的主线提交 = 切票时主 checkout 主线分支 HEAD；审查 diff 基线 = `merge-base(<主线分支当前 tip>, <head>)`。唯一定义处 §3 gate 条 | §3 |
 | drift / 规约漂移 | executor 发现 plan 的假设不成立（非环境问题）时回传的**需回执**信号（受影响任务 + 现实阻碍 + 待修订假设）；coordinator 必须三选一回应：改规格重派 / 降级替代 / 终止 | §4 |
 | 共享面 / 并行判定 | 见 §3「共享面与并行判定」——本行仅索引，定义与判据正文只在该处 | §3 |
 | 过度设计 / YAGNI | 判定（唯一）：删掉该物后，当前 spec 的验收标准与门禁仍全部满足 → 判过度设计，修法 = 删。三类可指认物仅作候选信号，判定只认上句：① 只有一个实现的抽象；② 无调用方传值的配置项或开关；③ 为假想未来预留的参数 / 钩子 / "for later" 代码。豁免：spec 决策清单（Dn）显式要求预留并附一句理由（为何现在预留 / 何时复核）→ 不算过度设计。定义处；其余文档只引用不复述 | §4 |
@@ -31,6 +34,7 @@
 | 四角色完全态 | 集群形态词：三槽集群 + libero（无机器枚举值）；libero 为旁路辅助，不进主链、不入握手、不出 approve/revise、不接 4 字段分派，由 coordinator 独占吸收（防污染硬条款见 `libero.md`，coordinator 侧管理见 `coordinator.md` §8）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §8 |
 | 双角色集群（simple） | 集群形态词：led + dev（可选 checker、可选 orchestrator）；led 兼拆解 + 审查，独立第二意见按票 checker；自审票不享常设合并（指针 `CONTRACT-simple.md` §7 R6），除 checker 结论 `reviewer` 字段与 `head` 可核。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | `CONTRACT-simple.md` |
 | 全自主完全体 | 集群形态词：orchestrator + 任一主链形态（通常三槽集群，`queue[]` 可混挂 tri/simple 路由）；自主运行模式（§13）唯一承载形态。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §13 |
+| 全开集群 | 集群形态词：同一 ws 内三角色槽位 + 双角色槽位 + 辅助角色（libero / orchestrator）在线的形态；启动器 `-f/--full` 一键装配全槽位，辅助角色仅预留空 tab 不 spawn。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/docs/configuration.md |
 
 > **形态词为文档词汇**：只用于讨论集群组合（哪些槽位被加载），不入命令、配置、记录结构或路由枚举——机器词沿用既有 `queue[].mode` 两值 `tri` / `simple`，不添英文别名。与自主运行模式（§13）、单票路由三轴分立，不得混为一谈。
 
@@ -52,7 +56,7 @@
 | orchestrator | 手动加载的辅助角色（队列权威）：持该仓库队列状态机/优先级/下一票/推进时机/路由，向 facilitator 限权开票/推进，按授权分级执行常设平台动作并写 watch-list（`queue[]`/`actions[]`）；不写码、不裁决、不接/不发 4 字段分派、不出 `approve`/`revise`、无 standby 握手。旧名 `watcher` 仅作加载参数级兼容别名 | `orchestrator.md`（数值参数、仓库标识规则与 watch-list/queue/actions 数据契约、授权分级唯一定义处） |
 | checker | simple 模式按需加载的独立辅助审查角色（非槽位、默认离线、单实例） | 定义处 `CONTRACT-simple.md` + `checker.md` |
 
-**集群形态词汇**：三槽集群 / 四角色完全态 / 双角色集群 / 全自主完全体 四词定义见 §0 术语表（纯文档词汇，非配置枚举）。
+**集群形态词汇**：三槽集群 / 四角色完全态 / 双角色集群 / 全自主完全体 / 全开集群 五词定义见 §0 术语表（纯文档词汇，非配置枚举）。
 
 ## 2. 通信协议
 
@@ -128,10 +132,10 @@ coordinator→executor 每条任务**必须**包含以下 4 字段，缺失即�
 
 - **工件元数据四键**：spec 与 plan 文件头固定四键——`id` / `kind`（`spec` 或 `plan`）/ `created_at`（`%Y-%m-%dT%H:%M:%SZ`）/ `parent_spec`（plan 填同标识 spec id，spec 留空串）。由 coordinator 手写遵守，**工具层不解析不校验**。
 
-- **session 目录与文件命名（单一权威，同时是后缀白名单）**：session 目录 `~/.config/coherd/sessions/<ws>-<TASK_TS>-$$/`，由 bin/coherd 每启动 `mkdir -p` 创建并写死进 brief（standalone CLI 由 `session_dir_for(create=True)` 自建）；其下平铺且**只允许**下列后缀：`<id>.task.md`（tracker 入口，id 由 `coherd task new` / `next_id` 生成）、`<id>.spec.md`、`<id>.plan.md`、`<id>.dispatch.md`（分派单/任务单正文落盘）、`<id>.result.md`（执行者回执）、reviewer 结论 `<id>.<verdict>-<HHMMSS>.md`——id 前缀防平铺撞名，`task list` glob `*.task.md` 不误抓。**手写长正文要落盘就落 `.dispatch.md`**：不得借 `.task.md`（借用即污染 tracker 枚举面），也不用自造后缀。另有 `tmp/` 子目录（`<SESSION_DIR>/tmp/`，启动时创建、路径写进 brief）作为**临时文件唯一落点**：同一 session 内各角色共享，跨 session 隔离；排障脚本/探针/中间产物一律写此处，严禁写仓根 `tmp/` 或跨 session 共用临时路径；清理只清自身 `tmp/`，不得 `rm -rf tmp/` 或跨 session 清理。
+- **session 目录与文件命名（单一权威，同时是后缀白名单）**：同一 ws 任一时刻**至多一条活跃 session 目录**（= 按 ws 取字典序最新者），全开/多线各线共用；历史旧目录仅作只读归档（tooling 仍按最新取用，不迁移不删除），会话治理兜底压缩的空闲判据按整 ws 保守（任一在途即拒）。session 目录 `~/.config/coherd/sessions/<ws>-<TASK_TS>-$$/`，由 bin/coherd 每启动 `mkdir -p` 创建并写死进 brief（standalone CLI 由 `session_dir_for(create=True)` 自建；**已有旧目录时 `task new` 复用最新目录不自建第二目录；新集群启动/重建允许新建最新目录，旧目录转归档**；无活跃目录时自建经独占锁原子串行化，只产生一条新目录）；其下平铺且**只允许**下列后缀：`<id>.task.md`（tracker 入口，id 由 `coherd task new` / `next_id` 生成）、`<id>.spec.md`、`<id>.plan.md`、`<id>.dispatch.md`（分派单/任务单正文落盘）、`<id>.result.md`（执行者回执）、reviewer 结论 `<id>.<verdict>-<HHMMSS>.md`——id 前缀防平铺撞名，`task list` glob `*.task.md` 不误抓。**手写长正文要落盘就落 `.dispatch.md`**：不得借 `.task.md`（借用即污染 tracker 枚举面），也不用自造后缀。另有 `tmp/` 子目录（`<SESSION_DIR>/tmp/`，启动时创建、路径写进 brief）作为**临时文件唯一落点**：同一 session 内各角色共享，跨 session 隔离；多线并行时按线分子目录 `<tmp>/<line>/`（line 为空用 `default`），排障脚本/探针/中间产物一律写此处，严禁写仓根 `tmp/` 或跨 session 共用临时路径；清理只清自身 `tmp/` 或本线 `<tmp>/<line>/`，不得 `rm -rf tmp/` 或跨 session 清理。
 - **tracker 权威副本与 FK**：分派前 coordinator 把 4 字段落盘 `<id>.task.md`，executor 契约上不可写（运行时不强制，靠流程保障 + 事后核对，见 §5）；`coherd task new --parent-spec <id>` 写 frontmatter `parent_spec`（FK 追溯，值 = spec id，缺省空串）。
-- **门禁字段（gate）**：tracker 可选 `gate`（单行字符串，**非必填**，历史记录缺省合法）；`coherd task new --gate '<命令>'` 写入。执行语义固定：**仓库根 + `bash -lc` + 继承环境**，需净化环境的命令自带 `env -u VAR ...` 前缀，不依赖审查者侧处理；只承诺本机可执行，**不承诺跨机一致**。工具层只校验格式（拒换行、拒单字 `|`），不判断命令含义、不决定跑不跑。**tracker `gate` 是执行权威**；plan「门禁与验证」里的命令只是初稿，二者不一致时以 tracker 为准（改 tracker 归 coordinator）。
-- **门禁文件集分层（唯一权威定义处）**：tracker `gate` 只列「**本票新增 / 改动的测试文件 + 由改动符号 / 常量检索出的受影响测试文件**」（受影响 = 用 `grep -l <改动符号>` 可命中的跨文件硬断言测试，如命中常量/键名/列数的既有测试），不整目录抄全套；仍是单行、仓库根可执行。**全量回归不靠本地 gate 承载，由 CI 工作流承载**（governance 改动须同步补 CI 覆盖，否则分层 = 丢覆盖）；gate 文件集改动归 coordinator（写回 tracker）。
+- **门禁字段（gate）**：tracker 可选 `gate`（单行字符串，**非必填**，历史记录缺省合法）与可选 `worktree`（单行绝对路径，缺省空串 = 旧语义仓库根）；分别由 `coherd task new --gate '<命令>'` / `--worktree <绝对路径>` 写入。**本票工作根（唯一定义处）** = tracker `worktree` 非空取该目录、否则仓库根，必须由任务记录机读取得、不靠消息文本。**主线基线（唯一定义处）** = 切票分支时主 checkout 主线分支 HEAD（切前 facilitator 确认主 checkout 干净，需更新基线时按只读/一次性运维动作先 `fetch/pull` 再取 HEAD）；审查 diff 基线 = `merge-base(<主线分支当前 tip>, <head>)`（主线当前 tip 只从主 checkout 当前分支只读取得，等价于票分支切出点，不随另一线合入漂移）。执行语义固定：**本票工作根 + `bash -lc` + 继承环境**，需净化环境的命令自带 `env -u VAR ...` 前缀，不依赖审查者侧处理；只承诺本机可执行，**不承诺跨机一致**。工具层只校验格式（拒换行、拒单字 `|`；worktree 非空须绝对路径），不判断命令含义、不决定跑不跑。**tracker `gate` 是执行权威**；plan「门禁与验证」里的命令只是初稿，二者不一致时以 tracker 为准（改 tracker 归 coordinator）。门禁/审查/diff 与 HEAD 比对均以本票工作根为准，`reviewer.md` / `CONTRACT-simple.md` / `coordinator.md` / `led.md` / `executor.md` / `dev.md` 只引用本条，不复述。
+- **门禁文件集分层（唯一权威定义处）**：tracker `gate` 只列「**本票新增 / 改动的测试文件 + 由改动符号 / 常量检索出的受影响测试文件**」（受影响 = 用 `grep -l <改动符号>` 可命中的跨文件硬断言测试，如命中常量/键名/列数的既有测试），不整目录抄全套；仍是单行、本票工作根可执行。**全量回归不靠本地 gate 承载，由 CI 工作流承载**（governance 改动须同步补 CI 覆盖，否则分层 = 丢覆盖）；gate 文件集改动归 coordinator（写回 tracker）。
 - **依赖留正文**：任务间依赖以任务正文手记表达，不进记录结构、不进 CLI 参数——工具层不做拓扑编排或阻塞判定。
 - executor **先读 tracker + spec/plan 再动工**；产出写 tracker「输出」字段指定路径，改动限 plan 白名单。
 
@@ -160,7 +164,7 @@ reviewer **最小审查集**（每次审查必做，顺序固定 = 五查）：
 2. **门禁定义错误**（命令引用的路径不存在、测试目标拼错、命令本身不可执行）→ `coherd notify` 上报 coordinator 修订门禁，**不计返工轮次**。
 3. **代码性失败**（命令可跑、语义正确、产出不满足）→ 判 `revise`，标准输出与错误输出落盘为证据。
 
-**门禁执行边界**：工作目录固定为仓库根；reviewer 发现门禁与交审声明不一致时拒跑并上报。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 判为复合命令，拒跑并上报（不靠肉眼判断）。**诚实条款**：拒绝复合命令只挡明显的链式注入，**不构成沙箱**——目标仓库代码与其测试夹具本身即任意代码执行面，报工单即信任 coordinator，**不得被下游误读为「已安全」**。
+**门禁执行边界**：工作目录固定为「本票工作根」（§3 gate 条，机读 tracker `worktree`，空则仓库根）；reviewer 发现门禁与交审声明不一致时拒跑并上报。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 判为复合命令，拒跑并上报（不靠肉眼判断）。**诚实条款**：拒绝复合命令只挡明显的链式注入，**不构成沙箱**——目标仓库代码与其测试夹具本身即任意代码执行面，报工单即信任 coordinator，**不得被下游误读为「已安全」**。
 
 **越界判定以行为为准**：改动超出白名单但无行为变更（纯新增测试文件、机械性 import 修正等）且已在交审消息中声明者，放行；仅在改动改变行为时判返工。
 
@@ -173,6 +177,7 @@ reviewer **最小审查集**（每次审查必做，顺序固定 = 五查）：
 - executor 回传漂移（`coherd feedback`：受影响任务 + 现实阻碍 + 待修订假设）→ coordinator 冻结受影响任务并修订 spec/plan，回应必须三选一（改规格重派 / 降级替代 / 终止），**禁止只回「收到」**。
 - 规格或 DoD 任一变更，关联任务的既有 `approve` **自动失效**；由 coordinator 在重新分派消息中显式声明 `重审 <任务名>：旧 approve <审查结论文件绝对路径> 因规格/DoD <标识或项> 变更作废` + 新 spec/plan 路径。缺该声明即分派不完整，reviewer 有权要求补齐。工具层无撤回动作，记录态不映射协作阶段。
 - 并行窗口内发现必须改共享面 → 同样属规格假设失效，走本通道（需回执），**不得自改**；协调者的编排动作见 `coordinator.md` §6「并行扇出纪律」。
+- **并行线合并顺序与重审（FR12）**：并行线预排合并顺序；后合线若需 rebase 致提交 head 变更，旧 `approve` **自动失效**——须按新 head 重跑门禁并重新交审（verdict `head` 仍为待合并提交，与合并硬前置一致）。
 
 循环与终止：
 
@@ -219,7 +224,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 | CLI 命令 | 文件操作 | 数据含义 |
 | ------ | ------ | ------ |
 | `coherd status` | 调 `herdr agent list` 提取各槽位简要字段（name / status / cwd / agent / context_pct：上次请求上下文 ÷ 模型窗口 × 100，带 % 字符串，缺数据给 null；非此刻实时值 / pane_id） | 只读集群槽位状态（禁用于轮询探活） |
-| `coherd task new` | 建 session 目录平铺 sessions/<ws>-*/<id>.task.md（id = <ws>-<YYYYMMDDHHMMSS>-<NN>，同秒多票递增序号，01–99，耗尽即失败；无 session 目录自建 <ws>-<本地ts>-<pid>，查重防注入） | 创建任务记录 |
+| `coherd task new` | 建 session 目录平铺 sessions/<ws>-*/<id>.task.md（id = <ws>-<YYYYMMDDHHMMSS>-<NN>，同秒多票递增序号，01–99，耗尽即失败；无 session 目录加锁原子自建 <ws>-<本地ts>-<pid>，查重防注入；可选 `--worktree` 写本票工作根） | 创建任务记录 |
 | `coherd task list` | 列 sessions/<ws>-*/<id>.task.md 摘要（glob session 平铺；--ws / --status 读 frontmatter 过滤；**缺省作用域 = 当前 ws**，`--all` 跨 ws；**缺省视图折叠 done 为一行计数**，归档走 `--status done`；**结构性非法**（frontmatter 损坏 / id 与文件名不符）跳过，**字段不合规**（缺必填）仍列出，两类均**聚合成一行告警**） | 只读枚举 |
 | `coherd task show <ID>` | 打印 sessions/<session>/<id>.task.md 完整 tracker（frontmatter + body） | 只读查看 |
 | `coherd task status <ID> --set <s>` | 改 frontmatter 的 status 字段（非法值拒绝，ID 不存在报错） | 更新状态 |
@@ -292,7 +297,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 | `git status --porcelain` | 覆盖 | 谁做 |
 | ------ | ------ | ------ |
-| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ **一次性运维动作**（切/建分支、push 已审分支、平台侧创建变更请求（PR/MR，限 head = 已审结论 head 的分支）、合并已审 PR、pull、`worktree`、删孤儿锁、`coherd compact` 会话治理） | 任何槽位直接做，不开票 |
+| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ **一次性运维动作**（切/建分支、push 已审分支、平台侧创建变更请求（PR/MR，限 head = 已审结论 head 的分支）、合并已审 PR、pull、`worktree`、线清空且已合并后 `worktree remove` 与删除本地票分支、删孤儿锁、`coherd compact` 会话治理；授权细节见 `coordinator.md` / `led.md`） | 任何槽位直接做，不开票 |
 | 命中**仓库**内路径 | 源码、测试、工程配置（`.gitignore` / `pyproject.toml` / CI）、文档、`roles/` 契约 | executor（开票分派） |
 | 只命中 session 协作元数据 | `~/.config/coherd/sessions/**` 下的 spec / plan / tracker / verdict | coordinator / reviewer 直接写 |
 | 只命中 watch-list 观察元数据 | `~/.config/coherd/watch/**` 下的 watch-list（orchestrator 单实例写者，其他角色只读） | orchestrator 直接写 |
@@ -315,11 +320,14 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 - **传播**：口令发给 facilitator → 以 `coherd notify` 转达 orchestrator（用户原话 + 一句「已由我向用户回确认模板」），沿用 §3 队列变更通知通道；orchestrator 不回用户、不回 ack。口令直发 orchestrator 直接生效。
 - **授权不泛化**：模式内逐次授权项仍逐次（指针 `orchestrator.md` §授权分级（唯一权威），不复述）；「有问题自己解决」不构成概括授权；授权不泛化、不延期复用、不自行续期。
 - **模式内增量行为（仅三条）**：
-  1. orchestrator：tick 判票闭环 → 同一 tick 按 `queue[]` 顺序开下一票；**同一 tick 对同一 facilitator 至多 1 票，余票留待下一 tick**（不改冷却 / 最小间隔 / 单 tick 消息上限数值）；收到 facilitator 后续票提醒 → 必须落 `queue[]` 占位（`local:` ref + note）。
+  1. orchestrator：tick 判票闭环 → 按 `queue[]` 数组序扫描，逐个评估可开票项并开下一票；不满足 `depends_on`（含平台 blocked-by 证据形态）/隔离占用/可判改动面重叠的项跳过留待下一 tick，**不队头阻塞**；**同一 tick 对同一 facilitator 至多 1 票，不同 facilitator（不同线）可同 tick 各开 1 票**（不改冷却 / 最小间隔 / 单 tick 消息上限数值）；收到 facilitator 后续票提醒 → 必须落 `queue[]` 占位（`local:` ref + note）。
+     - **并行判据（自裁）**：可并行 = 无未解除 `depends_on` 边 + 从 issue 内容可判定与其它候选票改动面不重叠 + 目标隔离单元 `(machine, ws, line)` 空闲 + 目标 facilitator 本 tick 未开过票；判不出改动面 → 串行（列不出即串行，不猜）。同 ws 本期至多 1 条 tri 线 + 1 条 simple 线（受 `${ws}-<role>` agent 名单约束，更多线属后续）。
+     - **facilitator 精筛**：方案定稿后若本线 plan 白名单与同 ws 其它线在途 plan 白名单交集非空，不自改队列，经队列变更通道 `coherd notify` orchestrator 置 blocked（附 note）；定位 = `queue[].tracker` → tracker `parent_spec` → 同 session 目录 `<spec_id>.plan.md`。
+     - **并行 active 指针**：并行模式下 active 队列项必须带非空 `tracker` 指针且指向真实任务记录；开票时该项保持 `queued`（或先置 active 但同批回填），收到开工 ack 拿到 task id 后一次写入 `tracker` 指针并置 `active`，禁止出现「active 且空 tracker」瞬时态；无指针不得并行 active（细则见 `orchestrator.md` §定时巡检）。
   2. facilitator：方案**默认可由 facilitator 与 reviewer 讨论定稿**（指针 `coordinator.md` 横向讨论条款；simple 侧无第三方，由 led 自审，指针 `CONTRACT-simple.md` §7 R1）；讨论不替代预审 / 五查，实质决策以落盘 spec/plan 为准，审查判定权与结论独立不变。技术选型 / 范围裁剪 / 命名与表述一致性（不涉数值）类分歧先与 reviewer 讨论自解；把「本票做不到」写成后续票提醒 `notify` orchestrator；每次交付附一句下一票诉求。不自改队列、不补完工消息（除本条单点下一票请求外，票闭环唯一权威仍是 tick 读任务进度列表）、不越逐次授权项。
   3. 汇报：沿用既有模板（一行可核事实 + 待用户决定项带选项）；待定项 = 升级封闭清单命中项。
 - **旁路复审（自主模式）**：facilitator 开完变更请求后必须投递 libero 旁路复审——`coherd feedback <ws>-libero`（显式全名），附变更请求引用 / 审查结论路径 / 改动范围。libero 无 approve/revise 权，结论仅观察与建议，以 `notify` 单向回流（无须再回执），facilitator 静默吸收；结论不生成 verdict、不作合并前置证据，可只走消息（落盘仅用既有合法后缀 `<id>.discuss-<HHMMSS>.md`）。投递后不等待、不阻塞交付与下一票。投递失败（libero 未加载 / 不在位：CLI 非零退出，或输出含『送达失败』——后者退出码可为 0，只看退出码会漏判）→ facilitator 在交付说明记一行、继续推进，不重试、不探测在线、不自造替代、不广播。
-- **下一票请求（自主模式）**：票闭环后 facilitator **先** `coherd task status <id> --set done`，**再**以单点 `coherd notify <ws>-orchestrator` 发『下一票请求 <任务 id>』（内容仅闭环事实 + 所有者按队列状态判，不含 4 字段）。orchestrator 以任务进度列表为权威，收到后视同一次事件触发：**豁免该次开票的同 peer 冷却**（数值不变，仅豁免这一条消息），不受定时最小间隔约束；仍受同 tick 同 facilitator ≤1 票、同机同工作区 ≤1 active 约束；对同一任务 id 的重复请求不重复开票；去重凭据为既有任务进度列表与 `queue[]` 既有项（`tracker` 指针 / `state`），不新增字段或标记。仅放行该单点请求；其余任何完工类知会与向 exec/reviewer/libero/群发的完工广播仍严禁。
+- **下一票请求（自主模式）**：票闭环后 facilitator **先** `coherd task status <id> --set done`，**再**以单点 `coherd notify <ws>-orchestrator` 发『下一票请求 <任务 id>』（内容仅闭环事实 + 所有者按队列状态判，不含 4 字段）。orchestrator 以任务进度列表为权威，收到后视同一次事件触发：**豁免该次开票的同 peer 冷却**（数值不变，仅豁免这一条消息），不受定时最小间隔约束；仍受同 tick 同 facilitator ≤1 票、隔离单元 `(machine, ws, line)` ≤1 active 与并行 active 必带 `tracker` 指针约束；对同一任务 id 的重复请求不重复开票；去重凭据为既有任务进度列表与 `queue[]` 既有项（`tracker` 指针 / `state`），不新增字段或标记。仅放行该单点请求；其余任何完工类知会与向 exec/reviewer/libero/群发的完工广播仍严禁。
 - **升级封闭清单（两档；清单外一律自解）**：
 
   | 档 | 行为 | 项 |

@@ -95,15 +95,16 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 - **外部事实检索授权**：边界默认不查；需外部事实时 led 在「边界」显式写 `允许检索:<主题>`（可多条）。**未写=默认禁查**；dev 缺事实且未授权 → `coherd notify` 上报 led 代查或追加授权（同 `executor.md` 阻塞节）。授权语义的单权威处是 `CONTRACT.md` §3，本处只对齐入口短语、不复述细节。
 - 分派前 led 把 4 字段落盘 session 平铺 `<id>.task.md`（权威副本，路径与 schema 同 `CONTRACT.md` §3/CLI 数据契约），dev 契约上不可写。
 - **工件四层**：意图澄清 → 规格（What，`<id>.spec.md`，无路径/语言/库名）→ 方案（How，`<id>.plan.md`，与 spec 同标识 1:1，含现状差异 / 架构 / **改动文件白名单** / 迁移回滚）→ 任务。无规格不做方案，无方案不拆票。四键元数据手写：`id` / `kind`（spec 或 plan）/ `created_at`（`%Y-%m-%dT%H:%M:%SZ`）/ `parent_spec`；模板取 `~/.config/coherd/templates/`。tracker `parent_spec` 记 FK。**工件变更归 led**。
-- **门禁字段**：tracker 可选 `gate`（单行命令，非必填）；`coherd task new --gate '<命令>'` 写入。执行语义同 `CONTRACT.md` §3：仓库根 + `bash -lc` + 继承环境，需净化环境自带 `env -u VAR ...`，不承诺跨机一致。工具层只校验格式。
+- **门禁字段**：tracker 可选 `gate`（单行命令，非必填）与可选 `worktree`（单行绝对路径，空 = 旧语义仓库根）；`coherd task new --gate '<命令>'` / `--worktree <绝对路径>` 写入。**本票工作根、主线基线与审查 diff 基线统一引用 `CONTRACT.md` §3 gate 条**（`worktree` 非空取该目录否则仓库根；审查 diff 基线 = `merge-base(<主线分支当前 tip>, <head>)`；机读不靠消息文本），不复述。执行语义：`本票工作根 + bash -lc + 继承环境`，需净化环境自带 `env -u VAR ...`，不承诺跨机一致；工具层只校验格式。
+- **同 ws 多线并行适用**：simple 侧 `led` / `dev` 同样遵循 `CONTRACT.md` §3 / §13 与 `roles/orchestrator.md` 的隔离单元 `(machine, ws, line)`、单一活跃 session 目录、facilitator 每线 worktree 自建自清与 plan 白名单精筛（执行细节见 `roles/led.md` / `roles/dev.md`）；agent 名仍 `${ws}-<role>`，不含 line。
 - 分派消息指示 dev：完成后**直接交 led 审查**（一条 feedback，勿发第二条 notify）；改动限 plan 白名单。
 
 ## 4. 审查循环（led 自审版）
 
 最小审查集（每次审查必做，顺序固定 = 五查）：
 
-1. **确定性门禁**：tracker 带 `gate` 时先在仓库根以 `bash -lc` 继承环境跑该命令，通过才进入人判；不带则跳过。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 判为复合命令，拒跑并上报（不靠肉眼判断）。**拒绝复合命令不构成沙箱**——门禁执行即信任 dev 提供的仓库代码。
-2. **改动面越界**：比对实际改动与 plan 白名单；超出但无行为变更（纯新增测试、机械 import 修正）且交审已声明 → 放行；改变行为 → revise。
+1. **确定性门禁**：tracker 带 `gate` 时先在「本票工作根」（引用 `CONTRACT.md` §3 gate 条，机读 tracker `worktree`，空则仓库根）以 `bash -lc` 继承环境跑该命令，通过才进入人判；不带则跳过；led 审查 A/B 判据 ① 的 HEAD 取本票工作根分支 HEAD，diff 基线 = `merge-base(<主线分支当前 tip>, <head>)..<head>`（同条引用，不复述）。**字符串级判据**：命令含 `|`、`;`、`&`、`>`、`<`、`$(` 或反引号任一 → 判为复合命令，拒跑并上报（不靠肉眼判断）。**拒绝复合命令不构成沙箱**——门禁执行即信任 dev 提供的仓库代码。
+2. **改动面越界**：在本票工作根比对 `git diff` 实际改动与 plan 白名单；超出但无行为变更（纯新增测试、机械 import 修正）且交审已声明 → 放行；改变行为 → revise。
 3. **规格忠实度**（task 带 `parent_spec` 时）：产出与 spec 决策逐条对照，偏离未入 spec = 不忠实。
 4. **正确性**：行为符合 DoD（对照 dev 的 DoD 自检逐条核）。
 5. **安全性与可维护性**：权限、秘密、危险命令、越界写；复杂度（含过度设计，判据引用 CONTRACT.md §0「过度设计 / YAGNI」；判定命中 → revise，修法 = 删）、命名、注释。
@@ -166,7 +167,7 @@ simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须
 - **I2 CLI 不编排**：simple 模式复用现有 CLI **零改动**；禁止为角色决策改 CLI（登记 checker 词表项仅为命名/分发/治理一致性，不构成角色决策或启动器改动）。
 - **I3 隔离**：simple 模式不改变三角色模式任何行为；切模式只切 flag + brief + 布局。
 - **I4 消息契约不变**：标记注入、feedback/notify 语义、body 格式逐条沿用。
-- **I5 session 目录与临时目录不变**：仍 `<ws>-<TASK_TS>-$$`，tracker/spec/verdict 文件命名不变；临时文件落点沿用 CONTRACT §3（session `tmp/`，仓根 `tmp/` 禁用）。
+- **I5 session 目录与临时目录不变**：同一 ws 至多一条活跃 session 目录（按 ws 取最新，旧目录只读归档；新集群启动/重建允许新建最新目录，已有旧目录时 `task new` 复用不自建第二目录）；仍 `<ws>-<TASK_TS>-$$`，tracker/spec/verdict 文件命名不变；临时文件落点沿用 CONTRACT §3（session `tmp/`，多线按 `<tmp>/<line>/` 分子目录，清理只清本线，仓根 `tmp/` 禁用）。
 
 ## 9. 事实源与同步
 
@@ -186,7 +187,7 @@ simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须
 
 | `git status --porcelain` | 覆盖 | 谁做 |
 | ------ | ------ | ------ |
-| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ 一次性运维动作（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、删孤儿锁） | 任何槽位直接做，不开票 |
+| 输出为空 | 只读（`status`/`diff`/`log`/`coherd task list`/`coherd status`）+ 一次性运维动作（切/建分支、push 已审分支、合并已审 PR、pull、`worktree`、线清空且已合并后 `worktree remove` 与删除本地票分支、删孤儿锁） | 任何槽位直接做，不开票 |
 | 命中**仓库**内路径 | 源码、测试、工程配置（`.gitignore` / `pyproject.toml` / CI）、文档、`roles/` 契约 | dev（开票分派） |
 | 只命中 session 协作元数据 | `~/.config/coherd/sessions/**` 下的 spec / plan / tracker / verdict | led 直接写 |
 | 判不准 | — | 归入「仓库内路径」→ dev |

@@ -461,6 +461,57 @@ class QueueValidationTest(HomeMixin, unittest.TestCase):
         del data["queue"][0]["machine"]
         self._assert_err(data, "machine")
 
+
+class QueueLineTest(HomeMixin, unittest.TestCase):
+    """FR1 / AC1–AC3: 可选 line 一等命名空间与 (machine, ws, line) 隔离单元不变量。"""
+
+    def _load(self, data: dict):
+        return W.load_watch_list(write_json(self.home / "q-line.json", data))
+
+    def _assert_err(self, data: dict, needle: str):
+        with self.assertRaises(W.WatchListError) as ctx:
+            self._load(data)
+        self.assertIn(needle, str(ctx.exception))
+        return str(ctx.exception)
+
+    def _second_active(self, data: dict, **overrides):
+        extra = dict(data["queue"][0])
+        extra.update({"key": "t1b", "ref": "issue:302"})
+        extra.update(overrides)
+        data["queue"].append(extra)
+        return data
+
+    def test_same_ws_two_lines_active_is_legal(self):
+        data = self._second_active(sample_data(), line="led")
+        data["queue"][0]["line"] = "coord"
+        self.assertEqual(4, len(self._load(data)["queue"]))
+
+    def test_same_line_two_active_is_error(self):
+        data = self._second_active(sample_data(), line="coord")
+        data["queue"][0]["line"] = "coord"
+        msg = self._assert_err(data, "隔离单元")
+        self.assertIn("coord", msg)
+
+    def test_same_ws_two_active_missing_line_is_error(self):
+        data = self._second_active(sample_data(), line="led")
+        msg = self._assert_err(data, "隔离单元")
+        self.assertIn("wfa", msg)
+
+    def test_legacy_without_line_is_legal(self):
+        data = sample_data()
+        loaded = self._load(data)
+        self.assertNotIn("line", loaded["queue"][0])
+        summary = W.load_summary(write_json(self.home / "q-line.json", data))
+        self.assertEqual("ok", summary["status"])
+        self.assertIn("line", W.LOAD_TRIM_FIELDS)
+        self.assertNotIn("line", summary["queue"][0])
+
+    def test_invalid_line_rejected(self):
+        for bad in ("", "ABC", "a/b", "a b", 123):
+            data = sample_data()
+            data["queue"][0]["line"] = bad
+            self._assert_err(data, "line")
+
     def test_meta_owner_machine_required(self):
         for bad in (None, "", "   ", 123):
             data = sample_data()
@@ -947,6 +998,10 @@ class LoadSummaryTest(HomeMixin, unittest.TestCase):
         self.assertNotIn("relations", r)
         for item in r["queue"]:
             self.assertTrue(set(item) <= set(W.LOAD_TRIM_FIELDS))
+        data = sample_data()
+        data["queue"][0]["line"] = "coord"
+        path = write_json(self.home / "line-summary.json", data)
+        self.assertEqual("coord", self._summary(path)["queue"][0]["line"])
 
     def test_mirror_true_when_hostname_differs(self):
         path = write_json(self.home / "watch-list.json", sample_data())

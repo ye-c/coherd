@@ -289,6 +289,9 @@ def new(
     gate: str = typer.Option(
         "", "--gate", help="可选单行门禁命令（reviewer 先跑；缺省空串）"
     ),
+    worktree: str = typer.Option(
+        "", "--worktree", help="可选本票工作根绝对路径（非空则门禁/审查以此目录为准；缺省空串 = 仓库根）"
+    ),
 ) -> None:
     """生成新 tracker 到 session 目录平铺 ~/.config/coherd/sessions/<session>/<id>.task.md（无 session 目录自动自建），打印路径。"""
     if status not in T.STATUSES:
@@ -314,6 +317,7 @@ def new(
                 "dod": dod,
                 "output_path": output,
                 "gate": gate,
+                "worktree": worktree,
             }
             try:
                 p = T.write_new(data, body)

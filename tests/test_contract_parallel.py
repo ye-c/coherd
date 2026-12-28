@@ -195,5 +195,91 @@ class WhitelistSliceColumnTest(unittest.TestCase):
         self.assertIn("单执行者免填", hint[0])
 
 
+class MultiLineAndFullOpenSpecTest(unittest.TestCase):
+    """守护 spec w2b-20261228142500-01 AC1–AC15 与施工期 nit 5 条的文档落点。"""
+
+    def setUp(self):
+        self.c = _text(CONTRACT)
+        self.o = _text(ROLES / "orchestrator.md")
+        self.coord = _text(COORDINATOR)
+        self.led = _text(ROLES / "led.md")
+        self.rev = _text(ROLES / "reviewer.md")
+        self.simple = _text(ROLES / "CONTRACT-simple.md")
+        self.exe = _text(EXECUTOR)
+        self.dev = _text(ROLES / "dev.md")
+
+    def test_glossary_terms_and_shape_word(self):
+        sec0 = _section(CONTRACT, "## 0. ")
+        for term in ("line / 线", "本票工作根", "主线基线", "全开集群"):
+            self.assertIn(term, sec0)
+        self.assertIn("全开集群", _section(CONTRACT, "## 1. "))
+
+    def test_workroot_single_authority_and_review_adaptation(self):
+        sec3 = _section(CONTRACT, "## 3. ")
+        self.assertIn("**本票工作根（唯一定义处）**", sec3)
+        self.assertIn("**主线基线（唯一定义处）**", sec3)
+        self.assertIn("merge-base(<主线分支当前 tip>, <head>)", sec3)
+        self.assertIn("`--worktree <绝对路径>`", sec3)
+        for doc in (self.simple, self.rev, self.coord, self.led, self.exe, self.dev, _text(PLAN_TEMPLATE)):
+            self.assertIn("本票工作根", doc)
+        self.assertIn("verdict `head` 仍记待合并提交", self.rev)
+        self.assertIn("自动失效", _section(CONTRACT, "## 4. "))
+
+    def test_line_invariant_and_orchestrator_rules(self):
+        self.assertIn("`(machine, ws, line)`", self.o)
+        self.assertIn("同 ws 多 active 必带非空 `line`", self.o)
+        self.assertIn("缺省按 `mode` 映射", self.o)
+        self.assertIn("置 `active` 前由 orchestrator 补齐", self.o)
+        self.assertIn("同 mode 双 line 属契约禁止、由 orchestrator 自守，不做 CLI 校验", self.o)
+        self.assertIn("line 不进 agent 名", self.o)
+        self.assertIn("不进开票正文", self.o)
+        # nit 1: FR14 状态转换顺序
+        self.assertIn("禁止出现「active 且空 tracker」瞬时态", self.o)
+        self.assertIn("收到 facilitator 开票回执 / 开工 ack", self.o)
+        self.assertNotIn("同机同工作区", self.c + self.o)
+
+    def test_autonomy_multiline_and_pointer(self):
+        sec13 = _section(CONTRACT, "## 13. ")
+        for anchor in (
+            "不队头阻塞",
+            "并行判据（自裁）",
+            "facilitator 精筛",
+            "并行 active 指针",
+            "1 条 tri 线 + 1 条 simple 线",
+            "隔离单元 `(machine, ws, line)`",
+        ):
+            self.assertIn(anchor, sec13)
+        for doc in (self.coord, self.led):
+            self.assertIn("queue[].tracker", doc)
+            self.assertIn("<spec_id>.plan.md", doc)
+            # nit 2: 先落盘本线 plan 再读同 ws 他线 plan
+            self.assertIn("先落盘", doc)
+            self.assertIn("../<repo>-<line>", doc)
+            self.assertIn("line/<line>/<任务标识>", doc)
+            self.assertIn("worktree remove", doc)
+            self.assertIn("<tmp>/<line>/", doc)
+
+    def test_single_active_session_and_license(self):
+        sec3 = _section(CONTRACT, "## 3. ")
+        self.assertIn("至多一条活跃 session 目录", sec3)
+        self.assertIn("旧目录转归档", sec3)
+        self.assertIn("复用最新目录不自建第二目录", sec3)
+        self.assertIn("worktree remove", _section(CONTRACT, "## 12. "))
+        self.assertIn("worktree remove", _section(ROLES / "CONTRACT-simple.md", "## 11. "))
+        self.assertIn("整 ws 保守", _text(REPO / "docs" / "governance.md"))
+
+    def test_full_open_mode_documentation(self):
+        conf = _text(REPO / "docs" / "configuration.md")
+        readme = _text(REPO / "README.md")
+        for doc in (conf, readme):
+            self.assertIn("-f/--full", doc)
+            self.assertIn("-s", doc)
+        self.assertIn("互斥", conf)
+        self.assertIn("CONTRACT-simple.md", conf)
+        self.assertIn("--worktree", readme)
+        # AC12 / nit 5 与 launcher 新建目录口径
+        self.assertIn("新集群启动/重建允许新建最新目录", _section(CONTRACT, "## 3. "))
+
+
 if __name__ == "__main__":
     unittest.main()

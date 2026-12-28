@@ -33,8 +33,9 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # meta.notes 超阈只向 stderr 打一行 WARN（非阻断，不设 error 开关）
 NOTES_WARN_CHARS = 2048
 # 启动加载摘要的 queue[] 精简字段（不载 items[]/relations[] 全量）
-LOAD_TRIM_FIELDS = ("key", "ref", "state", "ws", "machine", "mode", "tracker", "note")
+LOAD_TRIM_FIELDS = ("key", "ref", "state", "ws", "machine", "mode", "line", "tracker", "note")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+LINE_RE = re.compile(r"^[a-z0-9_-]+$")
 
 # 视觉令牌与组件样式唯一取值源（已审计基线 watch-redesign.css；规则内不得散落色值）。
 _STYLE = """:root{
@@ -379,8 +380,9 @@ def load_watch_list(path: Path) -> dict:
 
 
 def _validate_queue(p: Path, queue: list[dict]) -> None:
-    """queue[] 校验（v2）：必填字段、state/mode 枚举、ref 合法、同 (machine,ws) 至多 1 active、blocked 必带非空 note。"""
-    active_keys: set[tuple[str, str]] = set()
+    """queue[] 校验（v2）：必填字段、state/mode 枚举、ref 合法、可选 line 格式、同 (machine,ws,line) 至多 1 active、同 (machine,ws) 多 active 必带非空 line、blocked 必带非空 note。"""
+    active_keys: set[tuple[str, str, str]] = set()
+    active_by_ws: dict[tuple[str, str], list[str]] = {}
     for i, item in enumerate(queue):
         where = f"{p}: queue[{i}]"
         if not isinstance(item, dict):
@@ -402,16 +404,31 @@ def _validate_queue(p: Path, queue: list[dict]) -> None:
         for key in ("tracker", "note"):
             if key in item and not isinstance(item[key], str):
                 raise WatchListError(f"数据结构不合规: {where}: {key} 须为字符串")
+        if "line" in item:
+            line_val = item["line"]
+            if not isinstance(line_val, str) or not LINE_RE.match(line_val):
+                raise WatchListError(
+                    f"数据结构不合规: {where}: line 须为非空小写字母/数字/下划线/连字符: {line_val!r}"
+                )
+        line = item.get("line", "")
         if item["state"] == "blocked" and not (item.get("note") or "").strip():
             raise WatchListError(f"数据结构不合规: {where}: blocked 必带非空 note")
         if item["state"] == "active":
-            active_key = (item["machine"], item["ws"])
+            active_key = (item["machine"], item["ws"], line)
             if active_key in active_keys:
                 raise WatchListError(
-                    f"数据结构不合规: {where}: (machine={item['machine']}, ws={item['ws']}) "
+                    f"数据结构不合规: {where}: 隔离单元 "
+                    f"(machine={item['machine']}, ws={item['ws']}, line={line!r}) "
                     "同时至多 1 个 active"
                 )
             active_keys.add(active_key)
+            active_by_ws.setdefault((item["machine"], item["ws"]), []).append(line)
+    for (machine, ws), lines in active_by_ws.items():
+        if len(lines) > 1 and any(not ln for ln in lines):
+            raise WatchListError(
+                f"数据结构不合规: (machine={machine}, ws={ws}) 同 ws 多 active "
+                "必须各带非空 line（隔离单元不变量）"
+            )
 
 
 def _validate_actions(p: Path, actions: list[dict]) -> None:
