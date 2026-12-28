@@ -241,7 +241,12 @@ class CheckerVocabularyGuardTest(unittest.TestCase):
     def test_roles_dir_subset_contract_roles(self):
         from coherd.push import CONTRACT_ROLES
 
-        doc_roles = {p.stem for p in ROLES.glob("*.md") if not p.stem.startswith("CONTRACT")}
+        # tick.md 为 canonical 通用骨架平铺文档，非角色文档（issue #45 AC5）
+        doc_roles = {
+            p.stem
+            for p in ROLES.glob("*.md")
+            if not p.stem.startswith("CONTRACT") and p.stem != "tick"
+        }
         self.assertTrue(doc_roles.issubset(CONTRACT_ROLES))
 
 

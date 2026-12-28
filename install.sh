@@ -64,6 +64,7 @@ _install_doc() { # 文件名 → 装到 $CFG_DIR (已有则备份后覆盖; .bak
 }
 _install_doc "CONTRACT.md"
 _install_doc "CONTRACT-simple.md" # 双角色简易模式 (-s) 公共契约; 三角色模式不读它
+_install_doc "tick.md" # 通用 tick 骨架（canonical 平铺单文件，非角色文档，不入 ROLE_DOCS）
 for _rd in "${ROLE_DOCS[@]}"; do
   _install_doc "$_rd.md"
 done

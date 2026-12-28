@@ -56,9 +56,10 @@ class ParseAgentNameTest(unittest.TestCase):
         from pathlib import Path
         from coherd.push import CONTRACT_ROLES
         roles_dir = Path(__file__).parents[1] / "roles"
+        # tick.md 为 canonical 通用骨架平铺文档，非角色文档（issue #45 AC5）
         doc_roles = {
             p.stem for p in roles_dir.glob("*.md")
-            if not p.stem.startswith("CONTRACT")
+            if not p.stem.startswith("CONTRACT") and p.stem != "tick"
         }
         self.assertTrue(doc_roles.issubset(CONTRACT_ROLES))
 

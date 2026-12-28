@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -572,6 +573,100 @@ def diff_cmd(
 
 def _now_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# 通用 tick 骨架（roles/tick.md）与角色五项槽位的只读校验（FR6 / D2 / D9）
+_TICK_DOC = "tick.md"
+_TICK_SEGMENTS = (
+    "1. 身份与写权自检",
+    "2. 只读观测",
+    "3. 幂等合并",
+    "4. 状态机推进",
+    "5. 写回",
+    "6. 动作与汇报后待机",
+)
+_TICK_SLOTS = ("观测白名单", "写面", "推进动作", "授权分级", "汇报模板")
+_ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+_POINTER_RE = re.compile(r"`roles/([a-z0-9_-]+)\.md` §([^`\n。；，|]+)")
+
+
+def _headings(doc: str) -> set[str]:
+    """收集二级与三级标题文本（用于 D9 指针目标存在性核验）。"""
+    return {
+        ln.lstrip("# ").strip()
+        for ln in doc.splitlines()
+        if ln.startswith("## ") or ln.startswith("### ")
+    }
+
+
+def _section_text(doc: str, heading: str) -> str | None:
+    """取二级节正文（止于下一个同级二级节，含其内部三级小节）。"""
+    lines = doc.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.startswith(heading)), None)
+    if start is None:
+        return None
+    end = next(
+        (
+            j
+            for j in range(start + 1, len(lines))
+            if lines[j].startswith("## ") and not lines[j].startswith("### ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start:end])
+
+
+def _tick_pointers(line: str) -> list[tuple[str, str]]:
+    return [(doc, sec.strip()) for doc, sec in _POINTER_RE.findall(line)]
+
+
+@app.command(name="tick-prompt")
+def tick_prompt(
+    role: str = typer.Option(..., "--role", help="角色名（如 orchestrator）；只读校验其五项槽位与骨架指针"),
+) -> None:
+    """纯打印一行 tick 启动引用句并校验角色槽位指针；不输出展开全文、不写文件、不做角色决策。
+
+    缺文件 / 缺指针 / 目标节不存在 / 六段顺序异常 → 非零退出（fail-closed）。
+    """
+    if not _ROLE_NAME_RE.match(role):
+        _fatal(f"角色名非法: {role!r}")
+    cfg = T.CONFIG_HOME
+    tick_path = cfg / _TICK_DOC
+    role_path = cfg / f"{role}.md"
+    for p in (tick_path, role_path):
+        if not p.is_file():
+            _fatal(f"缺文件: {p}")
+    tick_doc = tick_path.read_text(encoding="utf-8")
+    role_doc = role_path.read_text(encoding="utf-8")
+    positions = [tick_doc.find(f"### {seg}") for seg in _TICK_SEGMENTS]
+    if any(i < 0 for i in positions):
+        _fatal("通用骨架六段不完整")
+    if positions != sorted(positions):
+        _fatal("通用骨架六段顺序错乱")
+    slot_sec = _section_text(role_doc, "## tick 槽位")
+    if slot_sec is None:
+        _fatal(f"角色文档缺槽位节: {role_path} (## tick 槽位)")
+    docs = {"tick": tick_doc, role: role_doc}
+    for slot in _TICK_SLOTS:
+        rows = [
+            ln
+            for ln in slot_sec.splitlines()
+            if ln.startswith("|") and slot in ln and _POINTER_RE.search(ln)
+        ]
+        if not rows:
+            _fatal(f"槽位缺指针: {slot}")
+        ptrs = _tick_pointers(rows[0])
+        has_def = any(d == role and s for d, s in ptrs)
+        has_skel = any(d == "tick" and s in _TICK_SEGMENTS for d, s in ptrs)
+        if not (has_def and has_skel):
+            _fatal(f"槽位指针不完整: {slot}")
+    for ln in slot_sec.splitlines():
+        for d, s in _tick_pointers(ln):
+            if d not in docs:
+                _fatal(f"指针目标文档不存在: roles/{d}.md")
+            if s not in _headings(docs[d]):
+                _fatal(f"指针目标节不存在: roles/{d}.md §{s}")
+    typer.echo(f"按 {tick_path} 执行一次 {role} tick")
 
 
 @watch_list_app.command(name="open")

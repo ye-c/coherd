@@ -263,7 +263,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 ## 10. 事实源与同步（契约文档自身的治理）
 
-- **唯一事实源**：repo `roles/*.md`（CONTRACT.md + coordinator/executor/reviewer/libero/orchestrator.md（旧名 watcher）+ simple 侧 CONTRACT-simple/led/dev）为唯一事实源；`install.sh` 单向 repo → `~/.config/coherd/` 覆盖分发（旧副本覆盖式存 `.bak`，无时间戳，只留最新一份）。
+- **唯一事实源**：repo `roles/*.md`（CONTRACT.md + coordinator/executor/reviewer/libero/orchestrator.md（旧名 watcher）+ tick.md（通用 tick 骨架）+ simple 侧 CONTRACT-simple/led/dev）为唯一事实源；`install.sh` 单向 repo → `~/.config/coherd/` 覆盖分发（旧副本覆盖式存 `.bak`，无时间戳，只留最新一份）。
 - **改写路径**：契约/角色文档改动一律先改 repo 源、再 `./install.sh` 同步；禁止只改 `~/.config` 副本。
 - **审查验收**：审查清单含「镜像一致校验」——diff `roles/` vs `~/.config/coherd/` 全部角色文档（含 `orchestrator.md`，旧 `watcher.md` 由 install.sh 移为 `watcher.md.bak` 清理、不留主文件）+ `templates/` 目录逐文件应为空。
 - **brief 不重述**：启动 brief（`bin/coherd` `_brief`）只引 CONTRACT §7 D10（唯一权威映射），不重述环节→命令归组。

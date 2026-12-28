@@ -7,7 +7,9 @@
 """
 
 import ast
+import os
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -705,11 +707,54 @@ class OrchestratorAliasLoaderTest(unittest.TestCase):
         actual = {
             f.stem
             for f in ROLES.glob("*.md")
-            if f.name not in ("CONTRACT.md", "CONTRACT-simple.md")
+            if f.name not in ("CONTRACT.md", "CONTRACT-simple.md", "tick.md")
         }
         self.assertEqual(listed, actual)
         self.assertIn("orchestrator", listed)
         self.assertNotIn("watcher", listed)
+
+    def test_install_sh_distributes_canonical_tick_doc(self):
+        # issue #45 AC5: canonical tick.md 平铺安装且不入 ROLE_DOCS（非角色文档）
+        import re
+
+        install = (REPO / "install.sh").read_text(encoding="utf-8")
+        m = re.search(r'^ROLE_DOCS=\(([^)]*)\)', install, re.M)
+        self.assertNotIn('"tick"', m.group(1))
+        self.assertIn('_install_doc "tick.md"', install)
+
+    def test_installed_tick_copy_matches_source_no_per_role_files(self):
+        # issue #45 AC5: 隔离 HOME 实跑 install.sh，校验已安装 tick.md 与源逐字节一致且无 per-role 文件
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            stub = home / "stub"
+            stub.mkdir()
+            for name in ("herdr", "jq", "uv"):
+                exe = stub / name
+                exe.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                exe.chmod(0o755)
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("COHERD_CONFIG_HOME", "PI_CODING_AGENT_DIR")
+            }
+            env.update(
+                {
+                    "HOME": str(home),
+                    "PI_CODING_AGENT_DIR": str(home / "pi"),
+                    "PATH": f"{stub}:{os.environ.get('PATH', '')}",
+                }
+            )
+            res = subprocess.run(
+                ["bash", str(REPO / "install.sh")],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=120,
+            )
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            cfg = home / ".config" / "coherd"
+            self.assertEqual(_read("tick.md"), (cfg / "tick.md").read_text(encoding="utf-8"))
+            self.assertEqual([], sorted(cfg.glob("tick-*.md")))
 
     def test_identity_parse_handles_orchestrator_and_alias(self):
         from coherd.push import parse_agent_name
