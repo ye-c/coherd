@@ -193,7 +193,7 @@ def _sentence_with(text: str, needle: str) -> str:
 
 
 class RevisionRoundTest(unittest.TestCase):
-    """修订轮（仲裁定案）：旁路复审 / 下一票请求 / 方案讨论 / 禁广播收窄 / 防复制。"""
+    """预审修订轮：旁路复审 / 下一票请求 / 方案讨论 / 禁广播收窄 / 防复制。"""
 
     def setUp(self):
         self.doc = _read(CONTRACT)
@@ -204,6 +204,8 @@ class RevisionRoundTest(unittest.TestCase):
         for anchor in (
             "coherd feedback",
             "投递失败",
+            "非零退出",
+            "送达失败",
             "继续推进",
             "不重试",
             "不探测",
@@ -224,6 +226,8 @@ class RevisionRoundTest(unittest.TestCase):
             "≤1 票",
             "≤1 active",
             "重复请求不重复开票",
+            "去重凭据",
+            "不新增字段",
         ):
             self.assertIn(anchor, self.sec, f"§13 下一票请求缺: {anchor}")
         self.assertLess(self.sec.index("先"), self.sec.index("--set done"))
@@ -282,6 +286,14 @@ class RevisionRoundTest(unittest.TestCase):
         self.assertIn("不算主动消息", text)
         self.assertIn("`feedback`", text)
         self.assertIn("discuss-", text)
+        self.assertIn("facilitator（coordinator / led）显式调派", text)
+        self.assertNotIn("响应 coordinator 显式调派", text)
+
+    def test_orchestrator_trigger_source_keeps_exception(self):
+        text = _read(ROLES / "orchestrator.md")
+        needle = "仅用户侧定时器或用户显式指令触发一次 tick"
+        self.assertIn(needle, text)
+        self.assertIn("不算定时触发", _sentence_with(text, needle))
 
     def test_orchestrator_cooldown_sentence_keeps_exception(self):
         text = _read(ROLES / "orchestrator.md")
