@@ -30,13 +30,23 @@
 | drift / 规约漂移 | executor 发现 plan 的假设不成立（非环境问题）时回传的**需回执**信号（受影响任务 + 现实阻碍 + 待修订假设）；coordinator 必须三选一回应：改规格重派 / 降级替代 / 终止 | §4 |
 | 共享面 / 并行判定 | 见 §3「共享面与并行判定」——本行仅索引，定义与判据正文只在该处 | §3 |
 | 过度设计 / YAGNI | 判定（唯一）：删掉该物后，当前 spec 的验收标准与门禁仍全部满足 → 判过度设计，修法 = 删。三类可指认物仅作候选信号，判定只认上句：① 只有一个实现的抽象；② 无调用方传值的配置项或开关；③ 为假想未来预留的参数 / 钩子 / "for later" 代码。豁免：spec 决策清单（Dn）显式要求预留并附一句理由（为何现在预留 / 何时复核）→ 不算过度设计。定义处；其余文档只引用不复述 | §4 |
-| 三槽集群（tri） | 集群形态词：coordinator + reviewer + executor（N≥2 可扩，N≥2 必产 plan + 共享面冻结 + 强制预审）；能力边界指针 §3 分派与并行判定、`coordinator.md` §6。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/§3 |
-| 四角色完全态 | 集群形态词：三槽集群 + libero（无机器枚举值）；libero 为旁路辅助，不进主链、不入握手、不出 approve/revise、不接 4 字段分派，由 coordinator 独占吸收（防污染硬条款见 `libero.md`，coordinator 侧管理见 `coordinator.md` §8）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §8 |
-| 双角色集群（simple） | 集群形态词：led + dev（可选 checker、可选 orchestrator）；led 兼拆解 + 审查，独立第二意见按票 checker；自审票不享常设合并（指针 `CONTRACT-simple.md` §7 R6），除 checker 结论 `reviewer` 字段与 `head` 可核。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | `CONTRACT-simple.md` |
-| 全自主完全体 | 集群形态词：orchestrator + 任一主链形态（通常三槽集群，`queue[]` 可混挂 tri/simple 路由）；自主运行模式（§13）唯一承载形态。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §13 |
-| 全开集群 | 集群形态词：同一 ws 内三角色槽位 + 双角色槽位 + 辅助角色（libero / orchestrator）在线的形态；启动器 `-f/--full` 一键装配全槽位，辅助角色仅预留空 tab 不 spawn。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/docs/configuration.md |
+| 三槽集群（tri） | 三角色槽位的形态词；**槽位构成见下方「形态词 × 槽位构成」小表**（单点源）。能力边界指针 §3 分派与并行判定、`coordinator.md` §6。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/§3 |
+| 四角色完全态 | 三槽集群叠加旁路辅助角色后的形态词；**槽位构成见下方小表**；libero 为旁路辅助，不进主链、不入握手、不出 approve/revise、不接 4 字段分派，由 coordinator 独占吸收（防污染硬条款见 `libero.md`，coordinator 侧管理见 `coordinator.md` §8）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §8 |
+| 双角色集群（simple） | 单检查者 + 执行者的形态词；**槽位构成与可选手动加载辅助见下方小表**；led 兼拆解 + 审查，独立第二意见按票 checker；自审票不享常设合并（指针 `CONTRACT-simple.md` §7 R6），除 checker 结论 `reviewer` 字段与 `head` 可核。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | `CONTRACT-simple.md` |
+| 全自主完全体 | **模式轴**（`orchestrator` + 任一主链形态；**槽位构成不属本词，见下方小表表注**）；自主运行模式（§13）唯一承载形态，`queue[]` 可混挂 tri / simple 路由。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §13 |
+| 全开集群 | 两套核心槽位同时上线的形态词；**槽位构成与辅助角色加载方式见下方小表**（启动器只拉核心槽位）。形态词为文档词汇，不入命令/配置/记录结构/`queue[].mode` | §1/docs/configuration.md |
 
 > **形态词为文档词汇**：只用于讨论集群组合（哪些槽位被加载），不入命令、配置、记录结构或路由枚举——机器词沿用既有 `queue[].mode` 两值 `tri` / `simple`，不添英文别名。与自主运行模式（§13）、单票路由三轴分立，不得混为一谈。
+
+**形态词 × 槽位构成**（槽位构成单点源；与上方术语表的形态词行一对一，上表行只保留定义 + 指向本表）：
+
+| 形态词 | 槽位构成 | 说明 |
+| ------ | ------ | ------ |
+| 三槽集群（tri） | coordinator + executor(s) + reviewer | 槽位 agent 名 `${ws}-<role>`（`-e N≥2` 时 `${ws}-executor-<n>`）；N≥2 必产 plan + 共享面冻结 + 强制预审（指针 §3） |
+| 四角色完全态 | 三槽 + libero | libero 为手动加载辅助角色，不进主链、不入握手（指针 `libero.md` / `coordinator.md` §8） |
+| 双角色集群（simple） | led + dev（checker 可选；orchestrator 可选） | led 兼拆解 + 审查；checker / orchestrator 为可选手动加载辅助角色（指针 `CONTRACT-simple.md`） |
+| 全开集群 | 三槽 + 双角色 + libero / orchestrator 预留既有空 tab（不 spawn）+ checker 无 tab（用户在 led 所在 workspace 手动加载） | 同类非槽位辅助角色（当前：libero / orchestrator / checker）均「可选手动加载」；「空 tab 待手动加载」**≠**「已加载在线」；启动器只拉核心槽位（指针 §1「启动器职责与在线/离线互适」） |
+| 全自主完全体 | 模式轴（orch + 任一主链形态） | **模式轴，与形态词不同维**：表自主运行模式（§13）的承载形态（`queue[]` 可混挂 `tri` / `simple`），不属槽位构成枚举 |
 
 ## 1. 角色职责表
 
@@ -57,6 +67,27 @@
 | checker | simple 模式按需加载的独立辅助审查角色（非槽位、默认离线、单实例） | 定义处 `CONTRACT-simple.md` + `checker.md` |
 
 **集群形态词汇**：三槽集群 / 四角色完全态 / 双角色集群 / 全自主完全体 / 全开集群 五词定义见 §0 术语表（纯文档词汇，非配置枚举）。
+
+**启动器职责与在线/离线互适**：`coherd`（含全开模式）**只拉起核心槽位** agent（tri 槽位或 simple 槽位；全开模式拉两套核心槽位）；同类非槽位辅助角色（**当前：libero / orchestrator / checker**）一律由用户手动激活——启动器不 spawn、不为辅助角色扩新 tab（libero / orchestrator 既有空 tab 保留；checker 无 tab）、不为辅助角色增配置项。角色契约以「辅助在线则吸收其输入、离线按下方「节点缺失与最小可跑组合」表走既有通道」为原则：**不探测**辅助在线状态、**不等待**辅助上线；核心 loop 不因辅助离线阻塞。
+
+### 节点缺失与最小可跑组合（单一降级表）
+
+> 降级 / 基线口径集中在此；其余文档只引用本表，不再各写一套。上报三档取三选一：**记一行继续** / **notify 用户并降级** / **阻塞上报用户**；基线行（含「无 orchestrator」）与触发源行档位列填 `—（不适用）`。
+
+| 场景 | 最小或降级语义 | 上报用户档位 | 定义处指针 |
+| --- | --- | --- | --- |
+| 最小 tri（核心槽位齐备） | coordinator + executor + reviewer 均在位即可跑主链；基线 loop 不依赖任何辅助角色（libero / orchestrator / checker 离线不影响核心 loop） | `—（不适用）` | §1 角色表 / §4 审查 / §7 握手 |
+| 缺核心槽位（coordinator / led 或 executor / dev） | **无降级、不可运行**：核心槽位缺失时不由任何角色静默顶替或自审 | 阻塞上报用户 | §1 角色表 / §7 握手 / §4 |
+| tri 缺 reviewer 或 `coherd feedback <ws>-reviewer` 送达失败 | **禁止无声明静默自审**；触发仅限可观测事件：`coherd feedback <ws>-reviewer` 拒发或送达失败（CLI 非零退出，或输出含『送达失败』；退出码可为 0 需看输出），或用户 / 协调者明示 reviewer 未加载（**禁探测 / 轮询 / 读 agent list 判离线**）。发现方（coordinator / executor）按既有通道上报 coordinator，coordinator 阻塞上报用户；用户可裁决二选一：①加载 reviewer；②显式切 simple（用户改部署 / 重启，接受 simple 自审代价与简单票不享常设合并，写审分离铁律不变）；另有 coordinator 既有单票裁量：仅该票命中「≤2 文件改动 + 无安全/正确性敏感面」§9 ④ 缩放判据时可按既有条款跳审（判据不满足不得跳，**不属用户选择项**） | 阻塞上报用户 | §4 / §9 ④ / `reviewer.md` |
+| 最小 simple | led + dev 两槽位即可跑主链（自审链路 R1/R2）；自审票不享常设合并（R6） | `—（不适用）` | `CONTRACT-simple.md` §1/§7 |
+| 缺 checker | 默认离线、可选按票复核；led 请求失败（送达失败 / 拒发）→ 按自审链路交付并告知用户降级，不重试、不卡死 | notify 用户并降级 | `CONTRACT-simple.md` §4 / `led.md`「可选 checker 复核入口」 |
+| 无 orchestrator | **用户直驱基线（非降级）**：用户 ↔ facilitator（coordinator / led）直连逐票驱动，spec / 分派 / 执行 / 审查 / 交付照常；仅队列自动推进不成立（自主模式不成立），队列变更走 §3「队列写入口唯一」降级路径**上报用户直管队列**；不自建定时器 | `—（不适用）` | §3「队列写入口唯一」/ `orchestrator.md` 定时巡检 |
+| 缺 libero | 旁路辅助可选手动加载；旁路复审（**仅 tri coordinator**，见 §13）投递失败 → facilitator 在交付说明记一行、继续推进，不重试、不探测在线、不自造替代；simple 线（含全开内 led 线）不投递 libero | 记一行继续 | §13「旁路复审（自主模式）」/ `libero.md` |
+| orchestrator 写权 / 文件异常（mirror / invalid） | 写权 fail-closed：非 owner 只读镜像不写、tick 不推进；invalid（坏 JSON / 校验失败）禁写 watch-list / `queue[]` / `actions[]` / 禁 bootstrap 覆盖，tick 报错；队列变更上报用户 | 阻塞上报用户 | `orchestrator.md`「写权与只读镜像规则」/「冷启动 bootstrap 与降级」 |
+| 全开或部分上线 | 启动器只拉核心槽位（见上方「启动器职责与在线/离线互适」）；同类非槽位辅助角色（当前：libero / orchestrator / checker）用户手动激活，空 tab 待手动加载 ≠ 已加载在线；在线吸收、离线按本表各行走既有通道，不探测不等待 | `—（不适用）` | 本表上方启动器条款 / §0「形态词 × 槽位构成」 |
+| 触发源澄清 | 队列推进只由用户指令 / orchestrator tick / facilitator 下一票请求触发；缺 orchestrator 时由用户直驱；**任何角色不自建定时器** | `—（不适用）` | §13 / `orchestrator.md` 定时巡检（轮询禁令的窄例外） |
+
+> 谁可直连用户：facilitator（coordinator / led）交付用户、orchestrator 向用户汇报、libero 服务用户；executor / reviewer / dev / checker **不直连用户**（只上报 facilitator）。
 
 ## 2. 通信协议
 
@@ -326,7 +357,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
      - **并行 active 指针**：并行模式下 active 队列项必须带非空 `tracker` 指针且指向真实任务记录；开票时该项保持 `queued`（或先置 active 但同批回填），收到开工 ack 拿到 task id 后一次写入 `tracker` 指针并置 `active`，禁止出现「active 且空 tracker」瞬时态；无指针不得并行 active（细则见 `orchestrator.md` §定时巡检）。
   2. facilitator：方案**默认可由 facilitator 与 reviewer 讨论定稿**（指针 `coordinator.md` 横向讨论条款；simple 侧无第三方，由 led 自审，指针 `CONTRACT-simple.md` §7 R1）；讨论不替代预审 / 五查，实质决策以落盘 spec/plan 为准，审查判定权与结论独立不变。技术选型 / 范围裁剪 / 命名与表述一致性（不涉数值）类分歧先与 reviewer 讨论自解；把「本票做不到」写成后续票提醒 `notify` orchestrator；每次交付附一句下一票诉求。不自改队列、不补完工消息（除本条单点下一票请求外，票闭环唯一权威仍是 tick 读任务进度列表）、不越逐次授权项。
   3. 汇报：沿用既有模板（一行可核事实 + 待用户决定项带选项）；待定项 = 升级封闭清单命中项。
-- **旁路复审（自主模式）**：facilitator 开完变更请求后必须投递 libero 旁路复审——`coherd feedback <ws>-libero`（显式全名），附变更请求引用 / 审查结论路径 / 改动范围。libero 无 approve/revise 权，结论仅观察与建议，以 `notify` 单向回流（无须再回执），facilitator 静默吸收；结论不生成 verdict、不作合并前置证据，可只走消息（落盘仅用既有合法后缀 `<id>.discuss-<HHMMSS>.md`）。投递后不等待、不阻塞交付与下一票。投递失败（libero 未加载 / 不在位：CLI 非零退出，或输出含『送达失败』——后者退出码可为 0，只看退出码会漏判）→ facilitator 在交付说明记一行、继续推进，不重试、不探测在线、不自造替代、不广播。
+- **旁路复审（自主模式，**仅 tri coordinator**）**：coordinator（tri 线 facilitator）开完变更请求后必须投递 libero 旁路复审——`coherd feedback <ws>-libero`（显式全名），附变更请求引用 / 审查结论路径 / 改动范围。libero 无 approve/revise 权，结论仅观察与建议，以 `notify` 单向回流（无须再回执），coordinator 静默吸收；结论不生成 verdict、不作合并前置证据，可只走消息（落盘仅用既有合法后缀 `<id>.discuss-<HHMMSS>.md`）。投递后不等待、不阻塞交付与下一票。投递失败（libero 未加载 / 不在位：CLI 非零退出，或输出含『送达失败』——后者退出码可为 0，只看退出码会漏判）→ coordinator 在交付说明记一行、继续推进，不重试、不探测在线、不自造替代、不广播。**simple 模式无 libero 槽位**（既有 `CONTRACT-simple.md` §7 R5）→ simple 线（含全开形态内 led 线）**不投递 libero、不产生投递失败记录**；全开形态下 libero 可由用户手动加载在线，但 simple 线仍不投递（口径与槽位构成见 §1「节点缺失与最小可跑组合」/ §0 小表）。
 - **下一票请求（自主模式）**：票闭环后 facilitator **先** `coherd task status <id> --set done`，**再**以单点 `coherd notify <ws>-orchestrator` 发『下一票请求 <任务 id>』（内容仅闭环事实 + 所有者按队列状态判，不含 4 字段）。orchestrator 以任务进度列表为权威，收到后视同一次事件触发：**豁免该次开票的同 peer 冷却**（数值不变，仅豁免这一条消息），不受定时最小间隔约束；仍受同 tick 同 facilitator ≤1 票、隔离单元 `(machine, ws, line)` ≤1 active 与并行 active 必带 `tracker` 指针约束；对同一任务 id 的重复请求不重复开票；去重凭据为既有任务进度列表与 `queue[]` 既有项（`tracker` 指针 / `state`），不新增字段或标记。仅放行该单点请求；其余任何完工类知会与向 exec/reviewer/libero/群发的完工广播仍严禁。
 - **升级封闭清单（两档；清单外一律自解）**：
 

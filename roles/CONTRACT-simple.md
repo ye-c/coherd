@@ -34,6 +34,8 @@
 
 **辅助角色 checker（非槽位，手动加载，默认离线）**：simple 模式按需加载的独立辅助审查角色，按票复核产出与 led 自审结论、只写结论不改产出、不直连 dev、不交付用户；须在 led 所在 workspace 以 `<ws>-checker` 单实例加载，主动单向 standby `<ws>-led`，读本文件与 `roles/checker.md`（不读三角色 `roles/reviewer.md`）；启动器零改动、不拉起、不占自动 tab。职责与权界定义处 `checker.md`。
 
+**节点缺失与最小可跑组合**：simple 适用的降级 / 基线口径（最小 simple / 缺 checker / 无 orchestrator / 无 libero / 缺核心槽位）统一引用 `CONTRACT.md` §1「节点缺失与最小可跑组合」表（单一降级表，本文件不复述）；同类非槽位辅助角色（当前：libero / orchestrator / checker）均用户手动激活、不探测不等待（同 `CONTRACT.md` §1「启动器职责与在线/离线互适」）。
+
 ## 2. 通信协议与环节→命令映射
 
 协议本体（标记注入、body 格式、fire-and-forget、事件驱动、禁轮询）逐条沿用 `CONTRACT.md` §2；**命令名即语义（=标记名）**，agent 只写 body、不手写前缀。

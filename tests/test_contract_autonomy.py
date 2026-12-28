@@ -286,8 +286,9 @@ class RevisionRoundTest(unittest.TestCase):
         self.assertIn("不算主动消息", text)
         self.assertIn("`feedback`", text)
         self.assertIn("discuss-", text)
-        self.assertIn("facilitator（coordinator / led）显式调派", text)
-        self.assertNotIn("响应 coordinator 显式调派", text)
+        self.assertIn("仅响应 coordinator 旁路复审与用户调派", text)
+        self.assertNotIn("（coordinator / led）显式调派", text)
+        self.assertIn("simple 线（含全开形态内 led 线）不投递", text)
 
     def test_orchestrator_trigger_source_keeps_exception(self):
         text = _read(ROLES / "orchestrator.md")
@@ -366,6 +367,166 @@ class AutonomyReverseInjectionTest(unittest.TestCase):
             "不广播也不追问，不做二次确认",
         )
         self._guard(root, AutonomySectionTest, "test_confirmation_template_single_line", False)
+
+
+class NodeMissingAndShapeSlotTableTest(unittest.TestCase):
+    """守护 spec w2b-20261228150253-01 AC1–AC8：形态词小表 / 节点缺失降级表 / simple×libero 三处收口。"""
+
+    def setUp(self):
+        self.doc = _read(CONTRACT)
+        self.sec0 = _section(self.doc, "## 0. ")
+        self.sec1 = _section(self.doc, "## 1. ")
+        self.sec13 = _section(self.doc, "## 13.")
+        self.simple = _read(ROLES / "CONTRACT-simple.md")
+        self.libero = _read(ROLES / "libero.md")
+        self.checker = _read(ROLES / "checker.md")
+        self.orch = _read(ROLES / "orchestrator.md")
+
+        def _after(sec: str, marker: str) -> str:
+            return sec[sec.index(marker) :]
+
+        self.small = _after(self.sec0, "**形态词 × 槽位构成**")
+        self.deg = _after(self.sec1, "节点缺失与最小可跑组合")
+
+    def _table_rows(self, block: str) -> list[list[str]]:
+        rows = []
+        for ln in block.splitlines():
+            if not ln.startswith("| ") or ln.startswith("| ---"):
+                continue
+            cells = [c.strip().strip("`") for c in ln.strip("|").split("|")]
+            if cells[0] in ("形态词", "场景"):
+                continue
+            rows.append(cells)
+        return rows
+
+    def _deg_row(self, needle: str) -> list[str]:
+        rows = [r for r in self._table_rows(self.deg) if len(r) == 4 and needle in r[0]]
+        self.assertTrue(rows, f"降级表缺场景行: {needle}")
+        return rows[0]
+
+    def test_ac1_shape_slot_table_exists_and_five_rows(self):
+        self.assertIn("| 形态词 | 槽位构成 | 说明 |", self.small)
+        rows = self._table_rows(self.small)
+        self.assertEqual(5, len(rows), f"形态词小表应为 5 行: {rows}")
+        for word in ("三槽集群", "四角色完全态", "双角色集群", "全自主完全体", "全开集群"):
+            self.assertTrue(any(word in r[0] for r in rows), f"小表缺形态词行: {word}")
+
+    def test_ac1_full_open_row_wording(self):
+        row = next(r for r in self._table_rows(self.small) if "全开集群" in r[0])
+        text = " ".join(row)
+        for anchor in (
+            "libero / orchestrator 预留既有空 tab（不 spawn）",
+            "checker 无 tab",
+            "可选手动加载",
+            "≠",
+            "启动器只拉核心槽位",
+        ):
+            self.assertIn(anchor, text, f"全开行缺: {anchor}")
+        self.assertIn("模式轴", next(r for r in self._table_rows(self.small) if "全自主完全体" in r[0])[2])
+    def test_ac1_old_shape_rows_converged_to_pointer(self):
+        # 小表之前（术语表内）的 5 行形态词行：保留可读定义 + 指向小表，去成员清单/冲突措辞
+        glossary = self.sec0[: self.sec0.index("**形态词 × 槽位构成**")]
+        for word in ("三槽集群（tri）", "四角色完全态", "双角色集群（simple）", "全自主完全体", "全开集群"):
+            row = next(
+                ln for ln in glossary.splitlines() if ln.startswith(f"| {word} |")
+            )
+            self.assertIn("槽位构成", row, f"旧行缺小表指针: {word}")
+            self.assertIn("小表", row)
+            for banned in ("在线", "一键装配全槽位", "集群形态词"):
+                self.assertNotIn(banned, row, f"旧行残留矛盾措辞 [{banned}]: {word}")
+        self.assertIn("形态词为文档词汇", self.doc)
+
+    def test_ac2_degradation_table_shape_and_tiers(self):
+        self.assertIn("| 场景 | 最小或降级语义 | 上报用户档位 | 定义处指针 |", self.deg)
+        rows = [r for r in self._table_rows(self.deg) if len(r) == 4 and r[0] != "场景"]
+        self.assertGreaterEqual(len(rows), 10)
+        for row in rows:
+            self.assertIn(row[2], ("记一行继续", "notify 用户并降级", "阻塞上报用户", "—（不适用）"))
+            self.assertTrue(row[3], f"行缺定义处指针: {row[0]}")
+        for needle in (
+            "最小 tri",
+            "缺核心槽位",
+            "reviewer",
+            "最小 simple",
+            "缺 checker",
+            "无 orchestrator",
+            "缺 libero",
+            "orchestrator 写权",
+            "全开或部分上线",
+            "触发源澄清",
+        ):
+            self._deg_row(needle)
+        # 基线 / 触发源行档位 —（不适用）
+        for needle in ("最小 tri", "最小 simple", "无 orchestrator", "全开或部分上线", "触发源澄清"):
+            self.assertEqual("—（不适用）", self._deg_row(needle)[2], f"基线行档位错: {needle}")
+        self.assertIn("不直连用户", self.deg)
+        for role in ("executor", "reviewer", "dev", "checker"):
+            line = next(ln for ln in self.deg.splitlines() if "不直连用户" in ln)
+            self.assertIn(role, line)
+
+    def test_ac2_core_missing_no_fallback(self):
+        row = self._deg_row("缺核心槽位")
+        self.assertIn("无降级、不可运行", row[1])
+        self.assertEqual("阻塞上报用户", row[2])
+
+    def test_ac3_tri_missing_reviewer_rules(self):
+        row = self._deg_row("缺 reviewer")
+        text = " ".join(row)
+        for anchor in (
+            "禁止无声明静默自审",
+            "拒发或送达失败",
+            "输出含『送达失败』",
+            "用户 / 协调者明示",
+            "禁探测 / 轮询 / 读 agent list 判离线",
+            "①加载 reviewer",
+            "②显式切 simple",
+            "§9 ④",
+            "不属用户选择项",
+        ):
+            self.assertIn(anchor, text, f"tri 缺 reviewer 行缺: {anchor}")
+        self.assertEqual("阻塞上报用户", row[2])
+
+    def test_ac4_no_orchestrator_baseline(self):
+        row = self._deg_row("无 orchestrator")
+        self.assertIn("用户直驱基线", row[1])
+        self.assertIn("用户 ↔ facilitator", row[1])
+        self.assertIn("上报用户直管队列", row[1])
+        self.assertIn("§3", row[1])
+        self.assertIn("不自建定时器", row[1])
+        self.assertEqual("—（不适用）", row[2])
+
+    def test_ac5_simple_libero_three_places_consistent(self):
+        self.assertIn("仅 tri coordinator", self.sec13)
+        self.assertIn("simple 线（含全开形态内 led 线）", self.sec13)
+        self.assertIn("不投递 libero、不产生投递失败记录", self.sec13)
+        self.assertIn("全开形态下 libero 可由用户手动加载在线，但 simple 线仍不投递", self.sec13)
+        self.assertIn("仅响应 coordinator 旁路复审与用户调派", self.libero)
+        self.assertIn("simple 线（含全开形态内 led 线）不投递", self.libero)
+        self.assertNotIn("facilitator（coordinator / led）", self.libero)
+        self.assertIn("simple 模式无 libero 槽位", self.simple)
+        self.assertIn("`CONTRACT.md` §1「节点缺失与最小可跑组合」", self.simple)
+
+    def test_ac6_aux_role_pointer_lines(self):
+        for name, text in (("libero", self.libero), ("checker", self.checker), ("orchestrator", self.orch)):
+            self.assertIn("位置与交互指针", text, f"{name}.md 缺位置与交互指针行")
+        for main_role in ("coordinator", "executor", "reviewer", "led", "dev"):
+            self.assertNotIn("位置与交互指针", _read(ROLES / f"{main_role}.md"))
+
+    def test_ac7_single_mapping_authority_kept(self):
+        self.assertIn("环节→命令映射（D10，唯一权威）", self.doc)
+        self.assertIn("## 2. 通信协议与环节→命令映射", self.simple)
+        # 新增两类表不得自称命令映射权威
+        self.assertNotIn("唯一权威", self.small)
+        self.assertNotIn("唯一权威映射表", self.deg)
+
+    def test_ac8_launcher_core_only_clause(self):
+        self.assertIn("只拉起核心槽位", self.sec1)
+        self.assertIn("当前：libero / orchestrator / checker", self.sec1)
+        self.assertIn("不探测", self.sec1)
+        self.assertIn("不等待", self.sec1)
+        self.assertIn("核心 loop 不因辅助离线阻塞", self.sec1)
+        for doc in (self.doc, self.simple, self.libero, self.checker, self.orch):
+            self.assertNotIn("及未来扩展", doc)
 
 
 if __name__ == "__main__":

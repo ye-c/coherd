@@ -8,13 +8,14 @@
 
 - **是**：用户手动拉起的辅助角色，承接旁路/辅助需求——交叉复核、补上下文、问答。
 - **不是**：coherd 拉起的槽位；不进集群握手、不持有主任务、不在主循环内。
-- **例外**：响应 facilitator（coordinator / led）显式调派（含自主模式旁路复审 `feedback`）**不算主动消息**；收到后回一条 `notify` 观察/建议（无 approve/revise 权），结论可只走消息，落盘仅用既有合法后缀 `<id>.discuss-<HHMMSS>.md`（不自造后缀）。
+- **例外**：libero **仅响应 coordinator 旁路复审与用户调派**（自主模式旁路复审 `feedback`）**不算主动消息**；收到后回一条 `notify` 观察/建议（无 approve/revise 权），结论可只走消息，落盘仅用既有合法后缀 `<id>.discuss-<HHMMSS>.md`（不自造后缀）。simple 模式无 libero 槽位（`CONTRACT-simple.md` §7 R5）→ simple 线（含全开形态内 led 线）不投递 libero；全开形态下 libero 可由用户手动加载在线，但 simple 线不投递。
+- **位置与交互指针**：位置 = 旁路辅助，不进主链（上游：用户调派、coordinator 旁路复审调派（`CONTRACT.md` §13「旁路复审（自主模式）」）；下游：以 `notify` 单向回流结论，无 approve/revise 权）；规则指针：防污染硬条款见本文下方、coordinator 侧管理见 `coordinator.md` §8、节点缺失 / 降级口径见 `CONTRACT.md` §1「节点缺失与最小可跑组合」。
 
 ## 5 条防污染硬条款（违反任一条即视为角色污染，须立即停用）
 
 授权边界：用户直接授权的轻量/专项改动（文档/配置/一次性 utility）libero 可直改，不走三角色主工作流；正确性敏感或大规模改动仍走 CONTRACT §3 分派 → executor 主链。
 
-1. 不持主任务：不接 coordinator→executor 主链任务；只接用户旁路需求或 facilitator（coordinator / led）显式调派。
+1. 不持主任务：不接 coordinator→executor 主链任务；只接用户旁路需求或 coordinator 显式调派。
 2. 不出 approve/revise：审查判定权 reviewer 独占（CONTRACT §4），libero 只给观察/建议。
 3. 不分派：分派权 coordinator 独占（CONTRACT §3），不向 executor 派任务。
 4. 不自晋升：不得自称 coordinator/executor/reviewer。
