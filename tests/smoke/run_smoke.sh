@@ -333,7 +333,60 @@ orchestrator|pane-tab-6" "$(cat "$st/tab_labels")"
   mv "$HOME/.config/coherd/CONTRACT-simple.md.hold" "$HOME/.config/coherd/CONTRACT-simple.md"
 }
 
-printf 'coherd simple 模式冒烟 T2–T13 (fake herdr, HOME 隔离, work=%s)\n' "$WORK"
+case_t14() { # --auto 全自主模式: 8 槽位 + 口令注入
+  printf '\n== T14: --auto 全自主（8 槽位 + 辅助角色拉起 + 口令注入）\n'
+  state t14a; local st="$COHERD_SMOKE_STATE" sess
+  run_coherd auto1 --auto "$WORK/repo" auto1 \
+    || { bad "coherd --auto 启动非 0: $(cat "$st/out-auto1")"; return; }
+  eq "--auto: tab create 7 次 (rev/exec/led/dev/libero/orchestrator/checker)" "7" "$(cnt x "$st/tabcnt")"
+  eq "--auto: pane run 8 条 (含 libero/orchestrator/checker)" "8" "$(wc -l <"$st/runs" | tr -d ' ')"
+  eq "--auto: renames 8 条" "8" "$(wc -l <"$st/renames" | tr -d ' ')"
+  eq "--auto: 八个槽位名齐备" "8" "$(awk -F'|' '{print $2}' "$st/renames" \
+    | grep -cE '^wauto1-(coordinator|executor|reviewer|led|dev|libero|orchestrator|checker)$')"
+  eq "--auto: 辅助角色确实 spawn (3 个辅助 tab pane 均 pane run)" "3" \
+    "$(grep -cE '^pane-tab-(5|6|7)\|' "$st/runs" || true)"
+  contains "--auto: libero brief 指 libero.md" "libero.md" "$st/brief_wauto1-libero"
+  contains "--auto: orchestrator brief 指 orchestrator.md" "orchestrator.md" "$st/brief_wauto1-orchestrator"
+  contains "--auto: checker brief 指 checker.md" "checker.md" "$st/brief_wauto1-checker"
+  contains "--auto: checker brief 指 CONTRACT-simple.md" "CONTRACT-simple.md" "$st/brief_wauto1-checker"
+  contains "--auto: checker brief standby 指向 led" 'coherd notify wauto1-led "standby"' "$st/brief_wauto1-checker"
+  contains "--auto: coord brief 注入口令" "--auto 显式授出自主运行口令" "$st/brief_wauto1-coordinator"
+  contains "--auto: led brief 注入口令" "--auto 显式授出自主运行口令" "$st/brief_wauto1-led"
+  contains "--auto: orch brief 口令直达" "口令直达本角色" "$st/brief_wauto1-orchestrator"
+  contains "--auto: 保留 tick 需用户侧定时器提醒" "tick 仍需你侧定时器" "$st/out-auto1"
+  eq "--auto: 无 brief 含字面 \\n (真换行)" "0" "$(grep -lF -- '\n' "$st"/brief_wauto1-* 2>/dev/null | wc -l | tr -d ' ')"
+  eq "--auto: libero brief 无 standby 指令" "0" "$(grep -cF -- 'notify wauto1-led "standby"' "$st/brief_wauto1-libero" || true)"
+  sess="$(ls -d "$HOME"/.config/coherd/sessions/wauto1-* 2>/dev/null | head -1)"
+  contains "--auto: orchestrator brief 指向同一 session" "session $sess" "$st/brief_wauto1-orchestrator"
+
+  state t14b; st="$COHERD_SMOKE_STATE"
+  run_coherd auto2 --auto -e 2 "$WORK/repo" auto2 \
+    || { bad "coherd --auto -e 2 启动非 0: $(cat "$st/out-auto2")"; return; }
+  eq "--auto -e 2: pane run 9 条" "9" "$(wc -l <"$st/runs" | tr -d ' ')"
+  eq "--auto -e 2: exec-1/exec-2 命名" "2" "$(grep -cE '\|wauto2-executor-[12]$' "$st/renames")"
+
+  state t14c; st="$COHERD_SMOKE_STATE"
+  run_coherd autoc -s --auto "$WORK/repo" auto3 && bad "--auto -s 应报错退出" || ok "--auto -s 报错退出 (exit≠0)"
+  contains "--auto -s: 报错含互斥提示" "互斥" "$st/out-autoc"
+  eq "--auto -s: 未 create workspace" "0" "$(cnt x "$st/createcnt")"
+
+  # 辅助角色降级: 启动失败(fail-cli) / 卡 blocked(blk-cli) → 只 WARN 跳过, 核心槽位照常起、brief 不发已降级槽位
+  state t14d; st="$COHERD_SMOKE_STATE"
+  COHERD_DETECT_TIMEOUT=4 run_coherd auto4 --auto --agent libero=fail-cli,checker=blk-cli "$WORK/repo" auto4 \
+    || bad "--auto 辅助降级场景退出非 0: $(tail -3 "$st/out-auto4")"
+  contains "--auto 降级: libero 启动失败只 WARN" "辅助角色 wauto4-libero 启动失败" "$st/out-auto4"
+  contains "--auto 降级: checker blocked 只 WARN" "辅助角色 wauto4-checker 卡在 blocked" "$st/out-auto4"
+  contains "--auto 降级: 提示不阻塞核心 loop" "不阻塞核心 loop" "$st/out-auto4"
+  eq "--auto 降级: renames 6 条 (无 libero/checker)" "6" "$(wc -l <"$st/renames" | tr -d ' ')"
+  eq "--auto 降级: 无 libero rename" "0" "$(grep -cF -- '|wauto4-libero' "$st/renames" || true)"
+  eq "--auto 降级: libero 未收到 brief" "0" "$(ls "$st"/brief_wauto4-libero 2>/dev/null | wc -l | tr -d ' ')"
+  eq "--auto 降级: checker 未收到 brief" "0" "$(ls "$st"/brief_wauto4-checker 2>/dev/null | wc -l | tr -d ' ')"
+  contains "--auto 降级: orchestrator 照常收 brief" "orchestrator.md" "$st/brief_wauto4-orchestrator"
+  contains "--auto 降级: 跳过已降级槽位的 brief" "brief 跳过已降级的辅助角色: wauto4-libero" "$st/out-auto4"
+  eq "--auto 降级: 无「疑似未消费」误报" "0" "$(grep -cF -- '疑似未消费' "$st/out-auto4" || true)"
+}
+
+printf 'coherd simple 模式冒烟 T2–T14 (fake herdr, HOME 隔离, work=%s)\n' "$WORK"
 case_t2
 case_t3
 case_t4
@@ -346,9 +399,10 @@ case_t10
 case_t11
 case_t12
 case_t13
+case_t14
 
 if [ "$FAILED" = 0 ]; then
-  printf '\nALL PASS (T2–T13)\n'
+  printf '\nALL PASS (T2–T14)\n'
 else
   printf '\nFAILED — 见上方 FAIL 行\n'
 fi

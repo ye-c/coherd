@@ -45,7 +45,7 @@
 | 三槽集群（tri） | coordinator + executor(s) + reviewer | 槽位 agent 名 `${ws}-<role>`（`-e N≥2` 时 `${ws}-executor-<n>`）；N≥2 必产 plan + 共享面冻结 + 强制预审（指针 §3） |
 | 四角色完全态 | 三槽 + libero | libero 为手动加载辅助角色，不进主链、不入握手（指针 `libero.md` / `coordinator.md` §8） |
 | 双角色集群（simple） | led + dev（checker 可选；orchestrator 可选） | led 兼拆解 + 审查；checker / orchestrator 为可选手动加载辅助角色（指针 `CONTRACT-simple.md`） |
-| 全开集群 | 三槽 + 双角色 + libero / orchestrator 预留既有空 tab（不 spawn）+ checker 无 tab（用户在 led 所在 workspace 手动加载） | 同类非槽位辅助角色（当前：libero / orchestrator / checker）均「可选手动加载」；「空 tab 待手动加载」**≠**「已加载在线」；启动器只拉核心槽位（指针 §1「启动器职责与在线/离线互适」） |
+| 全开集群 | 三槽 + 双角色 + libero / orchestrator 预留既有空 tab（不 spawn）+ checker 无 tab（用户在 led 所在 workspace 手动加载） | 同类非槽位辅助角色（当前：libero / orchestrator / checker）均「可选手动加载」；「空 tab 待手动加载」**≠**「已加载在线」；启动器只拉核心槽位（指针 §1「启动器职责与在线/离线互适」）；`coherd init --auto` 时按用户显式指令拉起全部两线核心槽位 + 三辅助角色（默认 8 槽位，`-e N` 时 7+N；例外口径见 §1 `--auto` 显式豁免） |
 | 全自主完全体 | 模式轴（orch + 任一主链形态） | **模式轴，与形态词不同维**：表自主运行模式（§13）的承载形态（`queue[]` 可混挂 `tri` / `simple`），不属槽位构成枚举 |
 
 ## 1. 角色职责表
@@ -58,7 +58,7 @@
 | executor | 执行者 | 实现 coordinator 分派的任务，产出可验证结果；阻塞时向 coordinator 上报 |
 | reviewer | 审查者 | 按固定顺序五查 executor 的产出（门禁 → 越界 → 忠实度 → 正确性、安全与可维护性）并跑验证；可与 coordinator 讨论 |
 
-**辅助角色**（非槽位，手动加载，不被启动器拉起、不进主循环）：
+**辅助角色**（非槽位，默认手动加载；未传 `--auto` 时启动器不拉起、不进主循环）：
 
 | 角色 | 职责 | 定义处 |
 | ------ | ------ | ------ |
@@ -69,6 +69,8 @@
 **集群形态词汇**：三槽集群 / 四角色完全态 / 双角色集群 / 全自主完全体 / 全开集群 五词定义见 §0 术语表（纯文档词汇，非配置枚举）。
 
 **启动器职责与在线/离线互适**：`coherd`（含全开模式）**只拉起核心槽位** agent（tri 槽位或 simple 槽位；全开模式拉两套核心槽位）；同类非槽位辅助角色（**当前：libero / orchestrator / checker**）一律由用户手动激活——启动器不 spawn、不为辅助角色扩新 tab（libero / orchestrator 既有空 tab 保留；checker 无 tab）、不为辅助角色增配置项。角色契约以「辅助在线则吸收其输入、离线按下方「节点缺失与最小可跑组合」表走既有通道」为原则：**不探测**辅助在线状态、**不等待**辅助上线；核心 loop 不因辅助离线阻塞。
+
+**`--auto` 显式豁免（全自主模式）**：用户传 `coherd init --auto` 时，启动器按这一**用户当次显式指令**拉起辅助角色 libero / orchestrator / checker 各一号（各占一个 tab），与核心槽位共 **默认 8 槽位**（`-e N` 时 7+N；executor 数量仍由 `-e N` 决定）。这笔豁免只覆盖「启动时拉起及其承载 tab」，不改其余口径：**默认（未传 `--auto`）仍只拉核心槽位、不探测不等待**；辅助角色仍**无专属启动器 CMD 配置项**（未增配置项）（`--agent <role>=<cmd>` 仅本次运行覆盖，缺省回退语义最近的核心槽位命令）；启动后仍不探测、不等待；**启动阶段**辅助角色失败 / 识别超时 / blocked 只 WARN 跳过、不终止启动（核心槽位失败仍 die）；启动之后辅助角色异常 / 未就绪不阻塞核心 loop（按本表降级）。
 
 ### 节点缺失与最小可跑组合（单一降级表）
 
@@ -84,7 +86,8 @@
 | 无 orchestrator | **用户直驱基线（非降级）**：用户 ↔ facilitator（coordinator / led）直连逐票驱动，spec / 分派 / 执行 / 审查 / 交付照常；仅队列自动推进不成立（自主模式不成立），队列变更走 §3「队列写入口唯一」降级路径**上报用户直管队列**；不自建定时器 | `—（不适用）` | §3「队列写入口唯一」/ `orchestrator.md` 定时巡检 |
 | 缺 libero | 旁路辅助可选手动加载；旁路复审（**仅 tri coordinator**，见 §13）投递失败 → facilitator 在交付说明记一行、继续推进，不重试、不探测在线、不自造替代；simple 线（含全开内 led 线）不投递 libero | 记一行继续 | §13「旁路复审（自主模式）」/ `libero.md` |
 | orchestrator 写权 / 文件异常（mirror / invalid） | 写权 fail-closed：非 owner 只读镜像不写、tick 不推进；invalid（坏 JSON / 校验失败）禁写 watch-list / `queue[]` / `actions[]` / 禁 bootstrap 覆盖，tick 报错；队列变更上报用户 | 阻塞上报用户 | `orchestrator.md`「写权与只读镜像规则」/「冷启动 bootstrap 与降级」 |
-| 全开或部分上线 | 启动器只拉核心槽位（见上方「启动器职责与在线/离线互适」）；同类非槽位辅助角色（当前：libero / orchestrator / checker）用户手动激活，空 tab 待手动加载 ≠ 已加载在线；在线吸收、离线按本表各行走既有通道，不探测不等待 | `—（不适用）` | 本表上方启动器条款 / §0「形态词 × 槽位构成」 |
+| 全开或部分上线 | 启动器**默认**只拉核心槽位（见上方「启动器职责与在线/离线互适」）；同类非槽位辅助角色（当前：libero / orchestrator / checker）**默认**由用户手动激活（未传 `--auto` 时；`--auto` 例外见 §1 `--auto` 显式豁免），空 tab 待手动加载 ≠ 已加载在线；在线吸收、离线按本表各行走既有通道，不探测不等待 | `—（不适用）` | 本表上方启动器条款 / §0「形态词 × 槽位构成」 |
+| `--auto` 全槽位启动（默认 8 槽位，`-e N` 时 7+N） | 启动器按**用户当次显式指令**拉起 libero / orchestrator / checker 各一号 + 两线核心槽位；启动阶段辅助角色失败/超时/blocked 只 WARN 跳过、不终止启动；仍不探测不等待；启动后辅助异常不阻塞核心 loop，按本表各行走既有通道 | `—（不适用）` | §1 `--auto` 显式豁免（docs/configuration.md 补充） |
 | 触发源澄清 | 队列推进只由用户指令 / orchestrator tick / facilitator 下一票请求触发；缺 orchestrator 时由用户直驱；**任何角色不自建定时器** | `—（不适用）` | §13 / `orchestrator.md` 定时巡检（轮询禁令的窄例外） |
 
 > 谁可直连用户：facilitator（coordinator / led）交付用户、orchestrator 向用户汇报、libero 服务用户；executor / reviewer / dev / checker **不直连用户**（只上报 facilitator）。
@@ -342,7 +345,7 @@ executor 槽位天然带写权限，建议在受控仓库/沙箱运行；权限�
 
 ## 13. 自主运行模式（用户口令授权）
 
-- **入口与退出**：仅用户显式口令可进入——用户对 facilitator（coordinator / led）或 orchestrator 说出明确授权连续推进的语义（例：「自主运行」「不要停，有问题自己解决」）即进入；**无口令不推进**（行为与现状一致，逐票请示）。用户说「暂停」「停」「等我指令」即退出。agent 不自判、不默认开启、不自行延期。模式仅存会话上下文，不落盘（D1）；上下文压缩 / 重启丢态后按无口令退化（逐票请示）。
+- **入口与退出**：仅用户显式口令可进入——用户对 facilitator（coordinator / led）或 orchestrator 说出明确授权连续推进的语义（例：「自主运行」「不要停，有问题自己解决」）即进入；**启动参数 `coherd init --auto`** 同为用户显式口令（启动器在 brief 内向 facilitator（coordinator 与 led 各一份）与 orchestrator 各注入一次口令原文，共 3 份；因口令已直达，不再走「facilitator → orchestrator 转达」条；三位接收方各自在自身 pane 回一行确认模板）；`--auto` 只满足「orchestrator 已加载」前置，**不满足用户侧定时器前置**（启动器不自建定时器）：定时器缺失即按 §13 停摆 / 档 A 上报用户；**无口令不推进**（行为与现状一致，逐票请示）。用户说「暂停」「停」「等我指令」即退出。agent 不自判、不默认开启、不自行延期。模式仅存会话上下文，不落盘（D1）；上下文压缩 / 重启丢态后按无口令退化（逐票请示）。
 - **前置条件**：需 orchestrator 已加载 + 用户侧定时器存在；缺任一不成立。定时器缺失即停摆（按档 A 上报用户），**不自建定时器**。
 - **确认模板**（仅收到口令的接收方回一行，不广播、不追问、不二次确认）：
 

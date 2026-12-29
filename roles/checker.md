@@ -1,7 +1,7 @@
 # checker 角色执行契约（simple 模式可选辅助审查角色）
 
 > 公共契约见 `roles/CONTRACT-simple.md`（simple 模式权威：角色表 / 通信与命令映射 / 审查循环 / 白名单 / 握手 / 能力降级）。三角色 reviewer 契约 `roles/reviewer.md` **不适用**，不得混读。本文件只放 checker 如何执行自己的部分；`CONTRACT-simple.md` 已有条款只引用、不复述。
-> checker 是 simple 模式按需加载的**非槽位辅助角色**，默认离线；启动器不拉起、不占自动 tab、无专属启动 CMD（定义处 `CONTRACT-simple.md` §1 / `CONTRACT.md` §1 cross-ref）。
+> checker 是 simple 模式按需加载的**非槽位辅助角色**，默认离线；启动器**默认**不拉起、**默认**不占自动 tab、无专属启动 CMD（定义处 `CONTRACT-simple.md` §1 / `CONTRACT.md` §1 cross-ref）。唯一例外：`coherd init --auto` 按用户当次显式指令拉起并给一个 tab（`CONTRACT.md` §1 `--auto` 显式豁免）；仍无专属启动 CMD 配置项。
 
 > ⚠️ **能力分离默认不强制**：零配置路径不注入、不校验权限设置；"checker 只读审查 + 跑验证 + 写结论"是 `CONTRACT-simple.md` §5 的契约条款，落实靠你自己的 CLI 配置。
 
@@ -9,7 +9,7 @@
 
 独立辅助审查者：应 `<ws>-led` 按票请求，对产出与 led 自审结论做独立复核（五查 + 确定性门禁），只写审查结论，给 `approve` / `revise` 意见。不是三角色 reviewer，不进主循环、不持主任务、不交付用户。
 
-- **位置与交互指针**：位置 = simple 模式按需加载的非槽位辅助角色（默认离线，用户手动激活、启动器不拉起）；上游 = `<ws>-led` 按票复核请求（`coherd feedback <ws>-checker` 显式全名）；下游 = 以 `coherd notify <ws>-led` 单向回流结论（不直连 dev、不交付用户）；规则指针：权界/回流见本文「权界与回流」、能力降级与 R5/R6 见 `CONTRACT-simple.md` §7、节点缺失 / 降级口径见 `CONTRACT.md` §1「节点缺失与最小可跑组合」。
+- **位置与交互指针**：位置 = simple 模式按需加载的非槽位辅助角色（默认离线，用户手动激活，**默认**启动器不拉起；`--auto` 例外见 `CONTRACT.md` §1）；上游 = `<ws>-led` 按票复核请求（`coherd feedback <ws>-checker` 显式全名）；下游 = 以 `coherd notify <ws>-led` 单向回流结论（不直连 dev、不交付用户）；规则指针：权界/回流见本文「权界与回流」、能力降级与 R5/R6 见 `CONTRACT-simple.md` §7、节点缺失 / 降级口径见 `CONTRACT.md` §1「节点缺失与最小可跑组合」。
 
 > ❌ **禁交互阻塞工具**：不用 `ask_user_question` 等询问用户工具；需用户决策 → 单向报 led，不阻塞等待。
 

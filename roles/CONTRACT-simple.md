@@ -30,11 +30,11 @@
 
 **角色分离铁律（不变量 I1）**：led 与 dev **必须为两个独立 agent 实例**。同一实例兼任 = 同一推理路径既写码又自审，禁止（`CONTRACT.md` §1）。led 不写码，写/审分离由 led↔dev 两个实例保证——合并 coordinator 与 reviewer 不违背该铁律。
 
-**辅助角色 orchestrator（非槽位，手动加载）**：持该仓库队列状态机/优先级/下一票/推进时机/路由；simple 模式开票**只到 led**（不得直发 dev）；**led 为 facilitator（单票负责人）**：spec/plan、拆票、4 字段分派 dev、审查、整合交付；限权与授权分级以 `CONTRACT.md` §3 与 `orchestrator.md`（定义处）为准。
+**辅助角色 orchestrator（非槽位，默认手动加载；`--auto` 例外见 `CONTRACT.md` §1）**：持该仓库队列状态机/优先级/下一票/推进时机/路由；simple 模式开票**只到 led**（不得直发 dev）；**led 为 facilitator（单票负责人）**：spec/plan、拆票、4 字段分派 dev、审查、整合交付；限权与授权分级以 `CONTRACT.md` §3 与 `orchestrator.md`（定义处）为准。
 
-**辅助角色 checker（非槽位，手动加载，默认离线）**：simple 模式按需加载的独立辅助审查角色，按票复核产出与 led 自审结论、只写结论不改产出、不直连 dev、不交付用户；须在 led 所在 workspace 以 `<ws>-checker` 单实例加载，主动单向 standby `<ws>-led`，读本文件与 `roles/checker.md`（不读三角色 `roles/reviewer.md`）；启动器零改动、不拉起、不占自动 tab。职责与权界定义处 `checker.md`。
+**辅助角色 checker（非槽位，手动加载，默认离线）**：simple 模式按需加载的独立辅助审查角色，按票复核产出与 led 自审结论、只写结论不改产出、不直连 dev、不交付用户；须在 led 所在 workspace 以 `<ws>-checker` 单实例加载，主动单向 standby `<ws>-led`，读本文件与 `roles/checker.md`（不读三角色 `roles/reviewer.md`）；默认不拉起、不占自动 tab（**`coherd init --auto` 时例外**：按用户当次显式指令拉起并占一个 tab，例外口径见 `CONTRACT.md` §1 `--auto` 显式豁免；启动器不为 checker 增配置项）。职责与权界定义处 `checker.md`。
 
-**节点缺失与最小可跑组合**：simple 适用的降级 / 基线口径（最小 simple / 缺 checker / 无 orchestrator / 无 libero / 缺核心槽位）统一引用 `CONTRACT.md` §1「节点缺失与最小可跑组合」表（单一降级表，本文件不复述）；同类非槽位辅助角色（当前：libero / orchestrator / checker）均用户手动激活、不探测不等待（同 `CONTRACT.md` §1「启动器职责与在线/离线互适」）。
+**节点缺失与最小可跑组合**：simple 适用的降级 / 基线口径（最小 simple / 缺 checker / 无 orchestrator / 无 libero / 缺核心槽位）统一引用 `CONTRACT.md` §1「节点缺失与最小可跑组合」表（单一降级表，本文件不复述）；同类非槽位辅助角色（当前：libero / orchestrator / checker）**默认（未传 `--auto`）**由用户手动激活、不探测不等待（`--auto` 例外见 `CONTRACT.md` §1「启动器职责与在线/离线互适」`--auto` 显式豁免）。
 
 ## 2. 通信协议与环节→命令映射
 

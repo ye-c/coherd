@@ -22,6 +22,12 @@
 #   与 -s 互斥, 可与 -e N 组合 (缺省 1); 强制 tabs; 共享同一 ws 与同一 session 目录;
 #   三角色槽位读 CONTRACT.md / 回执 §7 D10, simple 槽位读 CONTRACT-simple.md / 回执 §2; 两份契约均须存在
 #
+# 全自主模式: --auto (隐含 -f + 恒 tabs) → 除 -f 的核心槽位 (4+N) 外, 再拉起 3 个辅助角色
+#   (libero / orchestrator / checker, 各一号) = 默认 8 个 agent (-e N 时 7+N); 并按 CONTRACT §13 以启动参数作
+#   用户显式口令注入 brief (coordinator / led / orchestrator 各一份); 需用户侧定时器, launcher 不自建
+#   辅助角色无专属 COHERD_*_CMD: 默认回退 libero/orchestrator → COORDINATOR_CMD、checker → REVIEWER_CMD,
+#   用 --agent <role>=<cmd> 可逐个覆盖
+#
 # 布局:  默认横屏; 需竖屏时传 -p/--portrait, 需每角色独立 tab 时传 -t/--tabs (均为无赋值 flag)。
 #   不做几何自动检测 (headless 场景拿不到真实屏幕, 自动判横竖不可靠)
 #   横屏: reviewer 左上 / executor 右上 / coordinator 下全宽
@@ -71,10 +77,13 @@ show_usage() { # 精简 usage (不吐整个文件头源码)
   cat <<'EOF'
 coherd — 从零拉起 herdr 多 agent 协作集群
 
-用法: coherd [init] [-s|--simple] [-f|--full] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
+用法: coherd [init] [-s|--simple] [-f|--full] [--auto] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
   init            强制重建同 label 集群; 普通调用幂等 focus+exit
   -s, --simple    双角色简易模式 (led / dev 两 tab, 恒 tabs 无需 -t); 契约 CONTRACT-simple.md; -p 忽略并告警
   -f, --full      全开模式 (coord/exec(s)/rev/led/dev 全拉起 + libero/orchestrator 两个空 tab); 与 -s 互斥, 可与 -e N 组合; 强制 tabs, -p/-t 忽略; 两份契约均须存在
+  --auto          全自主模式: 隐含 -f + 恒 tabs, 并拉起辅助角色 libero / orchestrator / checker
+                  (默认共 8 个 agent, -e N 时 7+N; 可用 --agent libero=|orchestrator=|checker= 覆盖命令); 同时把本参数
+                  当作用户显式口令注入 brief (CONTRACT §13); 需你侧定时器 tick, 启动器不自建
   -p, --portrait  竖屏布局 (默认横屏); -t 时忽略
   -t, --tabs      每角色独立 tab (普通模式 1 coord / 2 rev / 3 exec / 4 libero 手动 / 5 orchestrator 手动); 与 -p 互斥, 优先 tabs; simple 模式恒 tabs, 此 flag 冗余
   -e, --executors 启动执行者数量 (1–8, 默认 1; N≥2 强制 tabs); 与 -s 互斥
@@ -103,6 +112,7 @@ EOF
 INIT=0
 SIMPLE=0
 FULL=0
+AUTO=0
 PORTRAIT=0
 TABS=0
 EXECUTORS=1
@@ -114,6 +124,7 @@ while [ "$#" -gt 0 ]; do
     init)      INIT=1; shift ;;
     -s|--simple) SIMPLE=1; shift ;;
     -f|--full) FULL=1; shift ;;
+    --auto)    AUTO=1; shift ;;
     -p|--portrait) PORTRAIT=1; shift ;;
     -t|--tabs) TABS=1; shift ;;
     -e|--executors) [ -n "${2:-}" ] || { echo "coherd: -e/--executors 需要参数 (1–8 的整数)" >&2; exit 1; }
@@ -142,6 +153,18 @@ esac
 if [ "$SIMPLE" = 1 ] && [ "$EXECUTORS" -gt 1 ]; then
   echo "coherd: -s (simple 模式) 不支持多执行者 (-e $EXECUTORS)" >&2
   exit 1
+fi
+# --auto 隐含 -f (两份契约 + tabs) + 辅助角色拉起; 与 -s 互斥
+if [ "$AUTO" = 1 ]; then
+  if [ "$SIMPLE" = 1 ]; then
+    echo "coherd: --auto (全自主模式) 与 -s (simple 模式) 互斥" >&2
+    exit 1
+  fi
+  if [ "$PORTRAIT" = 1 ]; then
+    echo "coherd: --auto 恒 tabs 布局, -p 已忽略" >&2
+    PORTRAIT=0
+  fi
+  FULL=1
 fi
 # full 与 simple 互斥; 允许与 -e N 组合
 if [ "$FULL" = 1 ] && [ "$SIMPLE" = 1 ]; then
@@ -174,7 +197,10 @@ CONTRACT="$HOME/.config/coherd/CONTRACT.md"
 if [ "$SIMPLE" = 1 ]; then
   CONTRACT="$CONTRACT_SIMPLE"
 fi
-DETECT_TIMEOUT=120 # pane run 后 herdr 识别 agent + rename 的总超时 (s)
+DETECT_TIMEOUT="${COHERD_DETECT_TIMEOUT:-120}" # pane run 后 herdr 识别 agent + rename 的总超时 (s); COHERD_DETECT_TIMEOUT 仅供 smoke 降级用例压时间
+case "$DETECT_TIMEOUT" in
+  ''|*[!0-9]*|0) DETECT_TIMEOUT=120 ;;   # 非正整数一律回退默认 (防算术/比较处炸)
+esac
 BRIEF_GRACE=15     # 阶段7 brief 送达确认: 每轮宽限等待 seq 涨的秒数 (s)
 
 die()  { echo "coherd: $*" >&2; exit 1; }
@@ -215,7 +241,7 @@ fi
 #   simple 追加 led/dev: led → COHERD_LED_CMD → COHERD_COORDINATOR_CMD → pi
 #                            dev  → COHERD_DEV_CMD  → COHERD_EXECUTOR_CMD  → omp
 # 唯一权威角色表 (校验/报错通用, 不另处硬编码)
-ROLES_ALL="coordinator executor reviewer led dev"
+ROLES_ALL="coordinator executor reviewer led dev libero orchestrator checker"
 _find_role() { # $1=待查角色名 → 命中打印自身; 未命中无输出
   local r
   for r in $ROLES_ALL; do
@@ -257,6 +283,11 @@ resolve_cmd() { # role 名 → 命令字符串
     # fallback 兼容三角色配置: 未设 simple 专属 CMD 时复用已配的 coordinator/executor 命令
     led)        cmd="${COHERD_LED_CMD:-${COHERD_COORDINATOR_CMD:-}}"; fallback=pi ;;
     dev)         cmd="${COHERD_DEV_CMD:-${COHERD_EXECUTOR_CMD:-}}";     fallback=omp ;;
+    # 辅助角色无专属 COHERD_*_CMD (契约: 辅助角色无启动器 CMD 配置项): 回退语义最近的核心槽位,
+    # 需单独指定时用 --agent <role>=<cmd> (仅本次运行)
+    libero)       cmd="${COHERD_COORDINATOR_CMD:-}"; fallback=pi ;;
+    orchestrator) cmd="${COHERD_COORDINATOR_CMD:-}"; fallback=pi ;;
+    checker)      cmd="${COHERD_REVIEWER_CMD:-}";    fallback=pi ;;
   esac
   ov="$(agent_override "$role")"
   if [ -n "$ov" ]; then cmd="$ov"; fi   # --agent 本次运行覆盖优先于 COHERD_*_CMD
@@ -279,6 +310,11 @@ elif [ "$FULL" = 1 ]; then
   REV_CMD="$(resolve_cmd reviewer)"
   LED_CMD="$(resolve_cmd led)"
   DEV_CMD="$(resolve_cmd dev)"
+  if [ "$AUTO" = 1 ]; then
+    LIBERO_CMD="$(resolve_cmd libero)"
+    ORCH_CMD="$(resolve_cmd orchestrator)"
+    CHECKER_CMD="$(resolve_cmd checker)"
+  fi
 else
   COORD_CMD="$(resolve_cmd coordinator)"
   EXEC_CMD="$(resolve_cmd executor)"
@@ -287,14 +323,14 @@ fi
 
 _contract_for_role() { # 角色名 → 该角色公共契约路径 (full 模式按角色分流)
   case "$1" in
-    led|dev) printf '%s' "$CONTRACT_SIMPLE" ;;
-    *)       printf '%s' "$CONTRACT" ;;
+    led|dev|checker)    printf '%s' "$CONTRACT_SIMPLE" ;;
+    *)                  printf '%s' "$CONTRACT" ;;
   esac
 }
 _receipt_ref_for_role() { # 角色名 → 回执唯一权威指针
   case "$1" in
-    led|dev) printf '%s' "CONTRACT-simple §2 (唯一权威)" ;;
-    *)       printf '%s' "CONTRACT §7 D10 (唯一权威)" ;;
+    led|dev|checker) printf '%s' "CONTRACT-simple §2 (唯一权威)" ;;
+    *)               printf '%s' "CONTRACT §7 D10 (唯一权威)" ;;
   esac
 }
 if [ "$FULL" = 1 ]; then
@@ -377,7 +413,14 @@ elif [ "$FULL" = 1 ]; then
       EXEC_NAMES+=("${WS_SLUG}-executor-${i}")
     done
   fi
-  info "agent 命名: $COORD_NAME / ${EXEC_NAMES[*]} / $REV_NAME / $LED_NAME / $DEV_NAME (无 line 段)"
+  if [ "$AUTO" = 1 ]; then
+    LIBERO_NAME="${WS_SLUG}-libero"
+    ORCH_NAME="${WS_SLUG}-orchestrator"
+    CHECKER_NAME="${WS_SLUG}-checker"
+    info "agent 命名: $COORD_NAME / ${EXEC_NAMES[*]} / $REV_NAME / $LED_NAME / $DEV_NAME / $LIBERO_NAME / $ORCH_NAME / $CHECKER_NAME (无 line 段)"
+  else
+    info "agent 命名: $COORD_NAME / ${EXEC_NAMES[*]} / $REV_NAME / $LED_NAME / $DEV_NAME (无 line 段)"
+  fi
 elif [ "$EXECUTORS" -eq 1 ]; then
   COORD_NAME="${WS_SLUG}-coordinator"
   EXEC_NAME="${WS_SLUG}-executor"
@@ -422,6 +465,26 @@ if [ "$SIMPLE" = 1 ]; then
   herdr tab rename "$ROOT_TAB" led >/dev/null 2>&1 || true
   DEV_PANE="$(TAB dev)"             # tab#2
   info "布局: tabs (led=$LED_PANE / dev=$DEV_PANE)"
+elif [ "$AUTO" = 1 ]; then
+  # 全自主模式: 8 个槽位(默认, -e N 时更大)各占一个 tab (root tab 已含 coord pane)
+  COORD_PANE="$ROOT"
+  ROOT_TAB="$(jqr '.result.workspace.active_tab_id' "$(herdr workspace get "$WS")")"
+  herdr tab rename "$ROOT_TAB" coord >/dev/null 2>&1 || true
+  REV_PANE="$(TAB rev)"
+  EXEC_PANES=()
+  for (( i = 1; i <= EXECUTORS; i++ )); do
+    if [ "$EXECUTORS" -eq 1 ]; then
+      EXEC_PANES+=("$(TAB exec)")
+    else
+      EXEC_PANES+=("$(TAB "exec-${i}")")
+    fi
+  done
+  LED_PANE="$(TAB led)"
+  DEV_PANE="$(TAB dev)"
+  LIBERO_PANE="$(TAB libero)"
+  ORCH_PANE="$(TAB orchestrator)"
+  CHECKER_PANE="$(TAB checker)"
+  info "布局: auto tabs (coord=$COORD_PANE / rev=$REV_PANE / execs=${EXEC_PANES[*]} / led=$LED_PANE / dev=$DEV_PANE / libero=$LIBERO_PANE / orchestrator=$ORCH_PANE / checker=$CHECKER_PANE, 全部 spawn)"
 elif [ "$FULL" = 1 ]; then
   COORD_PANE="$ROOT"                # root tab(#1) 已建, pane=coordinator
   ROOT_TAB="$(jqr '.result.workspace.active_tab_id' "$(herdr workspace get "$WS")")"
@@ -476,6 +539,8 @@ else
 fi
 if [ "$SIMPLE" = 1 ]; then
   info "布局: led=$LED_PANE dev=$DEV_PANE"
+elif [ "$AUTO" = 1 ]; then
+  info "布局: coordinator=$COORD_PANE reviewer=$REV_PANE executors=${EXEC_PANES[*]} led=$LED_PANE dev=$DEV_PANE libero=$LIBERO_PANE orchestrator=$ORCH_PANE checker=$CHECKER_PANE"
 elif [ "$FULL" = 1 ]; then
   info "布局: coordinator=$COORD_PANE reviewer=$REV_PANE executors=${EXEC_PANES[*]} led=$LED_PANE dev=$DEV_PANE"
 elif [ "$EXECUTORS" -gt 1 ]; then
@@ -506,6 +571,11 @@ elif [ "$FULL" = 1 ]; then
   ROLE_NAMES+=("$LED_NAME" "$DEV_NAME")
   ROLE_PANES+=("$LED_PANE" "$DEV_PANE")
   ROLE_CMDS+=("$LED_CMD" "$DEV_CMD")
+  if [ "$AUTO" = 1 ]; then
+    ROLE_NAMES+=("$LIBERO_NAME" "$ORCH_NAME" "$CHECKER_NAME")
+    ROLE_PANES+=("$LIBERO_PANE" "$ORCH_PANE" "$CHECKER_PANE")
+    ROLE_CMDS+=("$LIBERO_CMD" "$ORCH_CMD" "$CHECKER_CMD")
+  fi
 elif [ "$EXECUTORS" -gt 1 ]; then
   ROLE_NAMES=("$COORD_NAME" "$REV_NAME")
   ROLE_PANES=("$COORD_PANE" "$REV_PANE")
@@ -520,10 +590,23 @@ else
   ROLE_PANES=("$COORD_PANE" "$EXEC_PANE" "$REV_PANE")
   ROLE_CMDS=("$COORD_CMD" "$EXEC_CMD" "$REV_CMD")
 fi
-start_roles() { # 无参; 用全局 ROLE_NAMES / ROLE_PANES / ROLE_CMDS (长度即角色数)
+# 辅助角色 (libero / orchestrator / checker) 标记: 启动失败/识别超时不 die, 只 WARN 并跳过
+# (CONTRACT §1 `--auto` 显式豁免: 辅助角色异常/未就绪不阻塞核心 loop)
+ROLE_AUX=()
+for (( _ai = 0; _ai < ${#ROLE_NAMES[@]}; _ai++ )); do
+  case "${ROLE_NAMES[$_ai]}" in
+    *-libero|*-orchestrator|*-checker) ROLE_AUX+=("1") ;;
+    *) ROLE_AUX+=("0") ;;
+  esac
+done
+unset _ai
+# 启动阶段辅助角色降级登记 (全局: brief 阶段据此过滤, 不再 prompt 死掉的槽位)
+ROLE_DEAD=()
+AUX_DEAD_COUNT=0
+start_roles() { # 无参; 用全局 ROLE_NAMES / ROLE_PANES / ROLE_CMDS / ROLE_AUX (长度即角色数)
   local deadline=$((SECONDS + DETECT_TIMEOUT)) i n all_sent=0 out
   n=${#ROLE_NAMES[@]}
-  local run_ok=() ids=() blocked_seen=()   # 稀疏赋值, 读处用 ${x[$i]:-0} 兼容 set -u
+  local run_ok=() ids=() blocked_seen=() dead=() tries=()   # 稀疏赋值, 读处用 ${x[$i]:-0} 兼容 set -u
   info "启动 ${ROLE_NAMES[*]} (共享超时 ${DETECT_TIMEOUT}s)"
   # 阶段 1: N 条 pane run 并行发出 (pane 未就绪则 2s 后重试, 共享同一 deadline)
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -535,6 +618,13 @@ start_roles() { # 无参; 用全局 ROLE_NAMES / ROLE_PANES / ROLE_CMDS (长度�
           run_ok[$i]=1
           info "pane run ${ROLE_NAMES[$i]} 已发出"
           sleep 1
+        else
+          tries[$i]=$(( ${tries[$i]:-0} + 1 ))
+          # 辅助角色重试 3 次仍失败 → 立即判死跳过, 不占用共享 deadline (核心槽位失败仍在 deadline 后 die)
+          if [ "${ROLE_AUX[$i]:-0}" = 1 ] && [ "${tries[$i]:-0}" -ge 3 ]; then
+            echo "coherd: WARN: 辅助角色 ${ROLE_NAMES[$i]} 启动失败 (重试 ${tries[$i]} 次) — 跳过 (不阻塞核心 loop; 按 CONTRACT §1 降级表走既有通道)" >&2
+            run_ok[$i]=1; dead[$i]=1; ROLE_DEAD[$i]=1; AUX_DEAD_COUNT=$((AUX_DEAD_COUNT + 1))
+          fi
         fi
       fi
     done
@@ -542,31 +632,50 @@ start_roles() { # 无参; 用全局 ROLE_NAMES / ROLE_PANES / ROLE_CMDS (长度�
     sleep 2
   done
   for (( i = 0; i < n; i++ )); do
-    [ "${run_ok[$i]:-0}" = 1 ] || die "启动 ${ROLE_NAMES[$i]} 失败 (workspace $WS) — pane 未就绪或命令失败"
+    [ "${run_ok[$i]:-0}" = 1 ] && continue
+    if [ "${ROLE_AUX[$i]:-0}" = 1 ]; then
+      echo "coherd: WARN: 辅助角色 ${ROLE_NAMES[$i]} 启动失败 — 跳过 (不阻塞核心 loop; 按 CONTRACT §1 降级表走既有通道)" >&2
+      dead[$i]=1; run_ok[$i]=1; ROLE_DEAD[$i]=1; AUX_DEAD_COUNT=$((AUX_DEAD_COUNT + 1))
+    else
+      die "启动 ${ROLE_NAMES[$i]} 失败 (workspace $WS) — pane 未就绪或命令失败"
+    fi
   done
   # 阶段 2: 合并检测+rename — 一次轮询覆盖 N pane (agent get 状态跟踪波动会返回 null 假阳性, 故用 list)
   # blocked 不算就绪: 把 blocked 当 ready 会致 '静默假就绪' (agent 起来了但实际卡住, 后续 brief 发了也无人消费)
   while [ "$SECONDS" -lt "$deadline" ]; do
     for (( i = 0; i < n; i++ )); do
       [ "${ids[$i]:-0}" = 1 ] && continue
+      [ "${dead[$i]:-0}" = 1 ] && continue
       if herdr agent list 2>/dev/null | jq -e --arg p "${ROLE_PANES[$i]}" \
           '.result.agents[]? | select(.pane_id==$p and .agent_status != null and .agent_status != "blocked")' >/dev/null 2>&1; then
         ids[$i]=1
         out="$(herdr agent rename "${ROLE_PANES[$i]}" "${ROLE_NAMES[$i]}" 2>&1)" || {
-          if [[ "$out" == *agent_name_taken* ]]; then
+          if [ "${ROLE_AUX[$i]:-0}" = 1 ]; then
+            echo "coherd: WARN: 辅助角色 ${ROLE_NAMES[$i]} rename 失败 — 跳过 (按 §1 降级表走既有通道): $out" >&2
+            dead[$i]=1; ROLE_DEAD[$i]=1; AUX_DEAD_COUNT=$((AUX_DEAD_COUNT + 1))
+          elif [[ "$out" == *agent_name_taken* ]]; then
             die "agent 名 '${ROLE_NAMES[$i]}' 已被占用(疑似残留/并行集群同名 LABEL?); 先 herdr agent list 查, 再 herdr workspace close 对应 ws"
+          else
+            die "rename '${ROLE_NAMES[$i]}' 失败(原始输出): $out"
           fi
-          die "rename '${ROLE_NAMES[$i]}' 失败(原始输出): $out"
         }
       elif herdr agent list 2>/dev/null | jq -e --arg p "${ROLE_PANES[$i]}" \
           '.result.agents[]? | select(.pane_id==$p and .agent_status == "blocked")' >/dev/null 2>&1; then
-        # 记录曾见 blocked: deadline 耗尽后据此分支报错(泛型, 不绑 CLI 信任屏字样)
-        blocked_seen[$i]=1
+        # aux 卡在 blocked: 立即跳过 (不等共享 deadline, 否则白等 DETECT_TIMEOUT)
+        if [ "${ROLE_AUX[$i]:-0}" = 1 ]; then
+          echo "coherd: WARN: 辅助角色 ${ROLE_NAMES[$i]} 卡在 blocked — 跳过 (按 §1 降级表走既有通道)" >&2
+          dead[$i]=1; ROLE_DEAD[$i]=1; AUX_DEAD_COUNT=$((AUX_DEAD_COUNT + 1))
+        else
+          # 核心槽位: 记录曾见 blocked, deadline 耗尽后据此分支报错(泛型, 不绑 CLI 信任屏字样)
+          blocked_seen[$i]=1
+        fi
       fi
     done
     all_sent=1
     for (( i = 0; i < n; i++ )); do
-      [ "${ids[$i]:-0}" = 1 ] || all_sent=0
+      [ "${ids[$i]:-0}" = 1 ] && continue
+      [ "${dead[$i]:-0}" = 1 ] && continue
+      all_sent=0
     done
     [ "$all_sent" = 1 ] && break
     sleep 2
@@ -574,6 +683,16 @@ start_roles() { # 无参; 用全局 ROLE_NAMES / ROLE_PANES / ROLE_CMDS (长度�
   # 兜底: deadline 耗尽 — blocked 与未识别分别报错(泛型信息, 不硬编码 CLI/信任屏)
   for (( i = 0; i < n; i++ )); do
     [ "${ids[$i]:-0}" = 1 ] && continue
+    [ "${dead[$i]:-0}" = 1 ] && continue
+    if [ "${ROLE_AUX[$i]:-0}" = 1 ]; then
+      if [ "${blocked_seen[$i]:-0}" = 1 ]; then
+        echo "coherd: WARN: 辅助角色 ${ROLE_NAMES[$i]} 卡在 blocked — 跳过 (按 §1 降级表走既有通道)" >&2
+      else
+        echo "coherd: WARN: 识别辅助角色 ${ROLE_NAMES[$i]} 超时 — 跳过 (按 §1 降级表走既有通道)" >&2
+      fi
+      ROLE_DEAD[$i]=1; AUX_DEAD_COUNT=$((AUX_DEAD_COUNT + 1))
+      continue
+    fi
     if [ "${blocked_seen[$i]:-0}" = 1 ]; then
       die "agent ${ROLE_NAMES[$i]} 卡在 blocked(需人工确认), 检查对应 pane"
     fi
@@ -601,6 +720,9 @@ _role_doc() { # role 名 → per-role 契约文档路径 (安装目录)
     reviewer)    printf '%s' "$HOME/.config/coherd/reviewer.md" ;;
     led)        printf '%s' "$HOME/.config/coherd/led.md" ;;
     dev)         printf '%s' "$HOME/.config/coherd/dev.md" ;;
+    libero)      printf '%s' "$HOME/.config/coherd/libero.md" ;;
+    orchestrator) printf '%s' "$HOME/.config/coherd/orchestrator.md" ;;
+    checker)     printf '%s' "$HOME/.config/coherd/checker.md" ;;
   esac
 }
 # session 目录: 每启动一目录, 平铺任务文档; $$ 防同 ws 秒级二次启动撞目录 (不 export, agent pane 不继承 env)
@@ -647,7 +769,32 @@ _brief() { # 身份+名字 + 双@指路 + session + 契约指纹 + 启动白名�
 
 收到 standby (来自 [dev|notify]) 不是任务:
 不回复、不确认、不发任何消息, 直接结束本回合。" ;;
+    # 辅助角色 (仅 --auto 拉起; 默认不由启动器 spawn) — 各自无 standby 握手/有握手如契约所定
+    libero)            _boot="启动只做这 1 件事, 做完立即转 idle 待机, 其余一律不做:
+1) 读上面两个文件
+
+无 standby 握手、不进主循环: 只被动响应反馈/调派消息, 其余直接结束本回合。" ;;
+    orchestrator)      _boot="启动只做这 3 件事, 做完立即转 idle 待机, 其余一律不做:
+1) 读上面两个文件
+2) 用户已以启动参数 coherd init --auto 显式授出自主运行口令 (CONTRACT §13):
+   口令直达本角色。按 §13 自行推进; tick 仍只能由用户侧定时器 / 显式指令 /
+   下一票请求触发 — 你不自建定时器 (定时器缺失即停摆, 按档 A 上报用户)。
+3) 在自身 pane 打一行确认模板 (不广播 peer)。" ;;
+    checker)           _boot="启动只做这 2 件事, 做完立即转 idle 待机, 其余一律不做:
+1) 读上面两个文件
+2) bash 工具前台执行: coherd notify $LED_NAME \"standby\"
+   ← 唯一条通信动作。前台跑(不用 background), 只用 bash(不用 intercom)。" ;;
   esac
+  # 全自主模式 (--auto): 启动参数 = 用户显式口令 (CONTRACT §13), brief 同步注入口令
+  if [ "$AUTO" = 1 ]; then
+    case "$1" in
+      coordinator|led) _boot="$_boot
+
+用户已以启动参数 coherd init --auto 显式授出自主运行口令 (CONTRACT §13):
+口令已由启动器直达 orchestrator (无需你转达)。按 §13 进入自主运行模式,
+并在自身 pane 打一行确认模板 (不广播 peer), 然后待机 / 按消息行动。" ;;
+    esac
+  fi
   # 契约指纹: 让人一眼看出 agent 读的那份 (~/.config/coherd/) 是否与 repo 漂移
   _fp="$(_contract_fp "$_rc")"
   [ -n "$_fp" ] && _fp="
@@ -677,6 +824,10 @@ elif [ "$FULL" = 1 ]; then
   done
   _seq_roles+=("led" "dev")
   _seq_names+=("$LED_NAME" "$DEV_NAME")
+  if [ "$AUTO" = 1 ]; then
+    _seq_roles+=("libero" "orchestrator" "checker")
+    _seq_names+=("$LIBERO_NAME" "$ORCH_NAME" "$CHECKER_NAME")
+  fi
 elif [ "$EXECUTORS" -gt 1 ]; then
   _seq_roles=("coordinator" "reviewer")
   _seq_names=("$COORD_NAME" "$REV_NAME")
@@ -687,6 +838,24 @@ elif [ "$EXECUTORS" -gt 1 ]; then
 else
   _seq_roles=("coordinator" "executor" "reviewer")
   _seq_names=("$COORD_NAME" "$EXEC_NAME" "$REV_NAME")
+fi
+# 启动阶段已降级的辅助角色不再 prompt / 不再等其 brief 消费 (否则空等 2×BRIEF_GRACE + 误报未消费)
+# 索引对齐前提: ROLE_NAMES 与 _seq_names 同序同长 (FULL/AUTO: coord,rev,exec..,led,dev,[libero,orch,checker])
+if [ "$AUX_DEAD_COUNT" != 0 ]; then
+  _keep_roles=() _keep_names=()
+  _ki=0
+  while [ "$_ki" -lt "${#_seq_names[@]}" ]; do
+    if [ "${ROLE_DEAD[$_ki]:-0}" != 1 ]; then
+      _keep_roles+=("${_seq_roles[$_ki]}")
+      _keep_names+=("${_seq_names[$_ki]}")
+    else
+      info "brief 跳过已降级的辅助角色: ${_seq_names[$_ki]}"
+    fi
+    _ki=$((_ki + 1))
+  done
+  _seq_roles=("${_keep_roles[@]}")
+  _seq_names=("${_keep_names[@]}")
+  unset _keep_roles _keep_names _ki
 fi
 _n_roles=${#_seq_names[@]}
 _seq_base=() _seq_now=() _seq_done=() _seq_blocked=() _seq_kind=() _seq_needcommit=() _seq_committed=()
@@ -762,6 +931,9 @@ unset _n _i _n_roles _round _all_done _st_blocked _seq_roles _seq_names _seq_bas
 
 if [ "$SIMPLE" = 1 ]; then
   info "集群就绪: workspace=$WS  simple=两角色  led=$LED_PANE  dev=$DEV_PANE  (契约见 $CONTRACT + led.md/dev.md)"
+elif [ "$AUTO" = 1 ]; then
+  info "集群就绪: workspace=$WS  auto=全自主 8 槽位(默认)  coord=$COORD_PANE rev=$REV_PANE execs=${EXEC_PANES[*]} led=$LED_PANE dev=$DEV_PANE libero=$LIBERO_PANE orchestrator=$ORCH_PANE checker=$CHECKER_PANE  (契约见 $CONTRACT / $CONTRACT_SIMPLE + per-role)"
+  echo "coherd: 自主模式已以口令注入 — tick 仍需你侧定时器 (启动器不自建); 未配则停摆, 仅逐票手动推进" >&2
 elif [ "$FULL" = 1 ]; then
   info "集群就绪: workspace=$WS  full=全开  coord=$COORD_PANE rev=$REV_PANE execs=${EXEC_PANES[*]} led=$LED_PANE dev=$DEV_PANE  libero=$LIBERO_PANE(手动, 不 spawn) orchestrator=$ORCH_PANE(空 tab, 不 spawn)  (契约见 $CONTRACT / $CONTRACT_SIMPLE + per-role)"
 elif [ "$EXECUTORS" -gt 1 ]; then

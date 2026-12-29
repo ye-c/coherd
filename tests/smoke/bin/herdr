@@ -103,15 +103,21 @@ case "${1:-} ${2:-}" in
 
   "pane run")
     p="${3:-}"; shift 3
+    # 降级用例: 命令含 fail-cli → 模拟启动失败 (不记 runs, 非零退出)
+    case "$*" in *fail-cli*) exit 1 ;; esac
     printf '%s|%s\n' "$p" "$*" >>"$S/runs" ;;
 
   "agent list")
     arr="[]"
     if [ -s "$S/runs" ]; then
-      while IFS= read -r p; do
-        arr=$(jq -c --arg p "$p" \
-          '. + [{pane_id:$p,agent_status:"idle"}]' <<<"$arr")
-      done < <(cut -d'|' -f1 "$S/runs" | sort -u)
+      # 降级用例: 该 pane 的命令含 blk-cli → 报 blocked (模拟卡在信任屏等人工确认)
+      while IFS= read -r line; do
+        p="${line%%|*}"
+        st="idle"
+        case "$line" in *blk-cli*) st="blocked" ;; esac
+        arr=$(jq -c --arg p "$p" --arg st "$st" \
+          '. + [{pane_id:$p,agent_status:$st}]' <<<"$arr")
+      done < <(awk -F'|' '!seen[$1]++' "$S/runs")
     fi
     echo "{\"result\":{\"agents\":$arr}}" ;;
 

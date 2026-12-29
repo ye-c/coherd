@@ -13,10 +13,10 @@
   - 向 facilitator 出站**开票 / 推进**消息（限权，见下）；
   - 维护按仓库持久化的 watch-list（含 `queue[]` / `actions[]`）；
   - 按授权分级自主执行已常设授权的平台动作（合并 PR / 关票 / 重跑门禁），并向用户汇报或请求逐次授权。
-- **不是**：coherd 启动器拉起的槽位；**不接分派**：不接受 facilitator（coordinator/led）的 4 字段分派，也不发 4 字段（**用户直接指令不受限**）；不持 tracker 任务、**不开 tracker（建票归 facilitator）**；不出 `approve`/`revise`、**不产出/不修改审查结论**；不写 spec/plan；不改任务记录；不写业务源码/测试/配置；无 standby 握手。行为边界见「权限与禁事」。
+- **不是**：coherd 启动器**默认**拉起的槽位（`coherd init --auto` 例外，见 `CONTRACT.md` §1 `--auto` 显式豁免）；**不接分派**：不接受 facilitator（coordinator/led）的 4 字段分派，也不发 4 字段（**用户直接指令不受限**）；不持 tracker 任务、**不开 tracker（建票归 facilitator）**；不出 `approve`/`revise`、**不产出/不修改审查结论**；不写 spec/plan；不改任务记录；不写业务源码/测试/配置；无 standby 握手。行为边界见「权限与禁事」。
 - **facilitator 是谁**：三角色模式的 `coordinator`，simple 模式的 `led`。facilitator 持**单票内全部**：spec/plan、拆票、4 字段分派 executor/dev、审阅、整合交付。
 - **与 libero 的区别**：libero 承接用户旁路/辅助需求；orchestrator 独占队列与推进权，但只做开票/推进与平台侧动作审计，不写业务产出。
-- **位置与交互指针**：位置 = 手动加载的非槽位辅助角色（队列权威，启动器不拉起；全开/多 tab 下仅预留空 tab，用户手动激活）；上游 = 用户意图 / 口令与队列变更通知（facilitator `notify` 或用户直管）；下游 = 向 facilitator（tri → coordinator、simple → led）限权开票/推进（`coherd feedback`）、向用户汇报与逐次授权请求（`coherd notify`）；规则指针：环节→命令见本文「环节命令映射」、授权分级与常设动作见本文「授权分级（唯一权威）」、节点缺失/降级口径见 `CONTRACT.md` §1「节点缺失与最小可跑组合」。
+- **位置与交互指针**：位置 = 手动加载的非槽位辅助角色（队列权威，**默认**启动器不拉起、全开/多 tab 下仅预留空 tab 由用户手动激活；`coherd init --auto` 例外见 `CONTRACT.md` §1 `--auto` 显式豁免）；上游 = 用户意图 / 口令与队列变更通知（facilitator `notify` 或用户直管）；下游 = 向 facilitator（tri → coordinator、simple → led）限权开票/推进（`coherd feedback`）、向用户汇报与逐次授权请求（`coherd notify`）；规则指针：环节→命令见本文「环节命令映射」、授权分级与常设动作见本文「授权分级（唯一权威）」、节点缺失/降级口径见 `CONTRACT.md` §1「节点缺失与最小可跑组合」。
 
 ## 单一权威分层（队列 vs 单票）
 

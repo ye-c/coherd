@@ -2,7 +2,7 @@
 
 coherd 把多个 AI agent 组织成一个小团队：一个规划、一个干活、一个审查。编排逻辑已内置，配好 backend 即用。
 
-也提供**双角色简易模式**（`coherd -s`）：led（协调+审查合一）+ dev（执行）两 pane，代价是没有独立第二意见（见下文）；**全开模式**（`coherd -f/--full`）一键拉起同一 workspace 内全部已配置槽位（coordinator / executor(s) / reviewer / led / dev），并为 libero / orchestrator 预留两个空 tab（不 spawn，由用户手动加载），支持同 ws 多线并行。
+也提供**双角色简易模式**（`coherd -s`）：led（协调+审查合一）+ dev（执行）两 pane，代价是没有独立第二意见（见下文）；**全开模式**（`coherd -f/--full`）一键拉起同一 workspace 内全部已配置槽位（coordinator / executor(s) / reviewer / led / dev），并为 libero / orchestrator 预留两个空 tab（不 spawn，由用户手动加载），支持同 ws 多线并行；**全自主模式**（`coherd init --auto`）在全开基础上再拉起 libero / orchestrator / checker（默认 8 个 agent、8 个 tab；`-e N` 时 7+N），并把该启动参数当作用户显式口令注入 brief（`CONTRACT.md` §13）；tick 仍需你侧定时器，启动器不自建。
 
 > ⚠️ 安全须知：本 repo 不提供任何 agent wrapper、不绕过任何权限确认。agent 的权限与密钥由你自己的 CLI 配置负责，详见下文"安全"与 roles/reviewer.md。
 
@@ -69,7 +69,7 @@ export COHERD_REVIEWER_CMD=~/bin/my-reviewer-cli
 ## 用法
 
 ```bash
-coherd [init] [-s|--simple] [-f|--full] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
+coherd [init] [-s|--simple] [-f|--full] [--auto] [-p|--portrait] [-t|--tabs] [-e|--executors N] [--agent role=cmd[,...]] [REPO] [LABEL]
 # REPO 仓库目录（默认当前目录）；LABEL workspace 标签（默认仓库名）
 # init 强制(重)建：同 label 已存在时先关闭再重建（CONTRACT.md/brief/agent 配置改动后重启用）；不存在则等同普通创建
 # -s / --simple   双角色简易模式：led（检查者）/ dev（执行者）两个 tab；-p 在该模式下无意义（忽略并告警）
@@ -85,6 +85,7 @@ coherd [init] [-s|--simple] [-f|--full] [-p|--portrait] [-t|--tabs] [-e|--execut
 - tabs：`-t` / `--tabs` 触发 — 每角色独立 tab（1 coord / 2 rev / 3 exec），另备 4-libero / 5-orchestrator 自由 tab 供手动加载
 - 多执行者：`-e N`（N≥2，上限 8）触发 — 强制 tabs 布局（1 coord / 2 rev / 3..N+2 exec-1..N / N+3 libero / N+4 orchestrator）
 - simple（`-s`）恒两个 tab：1 led / 2 dev（无需 `-t`）
+- 全自主（`--auto`）：隐含 `-f` + 恒 tabs，再多拉 libero / orchestrator / checker 各一号 — 默认 8 个 tab（`-e N` 时 7+N）（coord / rev / exec / led / dev / libero / orchestrator / checker）；启动参数当作用户显式口令注入 brief（§13）；辅助角色无启动器 CMD 配置项，用 `--agent libero=<cmd>` / `--agent orchestrator=<cmd>` / `--agent checker=<cmd>` 单独指定
 - agent 命名：`-e 1`（或默认）为 `${ws}-coordinator` / `${ws}-executor` / `${ws}-reviewer`；`-e N`（N≥2）时执行者带序号 `${ws}-executor-<n>`（n = 1..N），coordinator / reviewer 名不变
 - 消息标记：agent 间 `coherd feedback` / `coherd notify` 由 CLI 注入 `[<role>|feedback]:` / `[<role>|notify]:` 前缀；多执行者时带实例序号，如 `[executor#2|notify]:`（接收端只匹配 role，序号仅供展示）
 - **并行扇出前先冻结共享面**：`-e N` 拆票前需判定能否并行、扇出前定稿共享面。定义、判据与三动作见 `CONTRACT.md` §3——本处只给指针，不复述条款
@@ -98,6 +99,7 @@ coherd -e 3 ~/code/myapp            # 启动 3 个 executor 并行集群（强�
 coherd -s ~/code/myapp              # 双角色简易模式（led / dev 两个 tab）
 coherd -f ~/code/myapp              # 全开模式（全部槽位 + 辅助两个空 tab）
 coherd -f -e 3 ~/code/myapp         # 全开模式 + 3 个 executor（强制 tabs）
+coherd init --auto ~/code/myapp     # 全自主模式：默认 8 个 agent（两线核心 + libero/orchestrator/checker）+ 口令注入
 coherd init ~/code/myapp            # 强制重建同 label 集群（已存在先关闭）
 ```
 

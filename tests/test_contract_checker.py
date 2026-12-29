@@ -27,10 +27,16 @@ def _role(name: str) -> str:
 
 
 class CheckerOfflineDefaultGuardTest(unittest.TestCase):
-    """AC1/FR7: 默认离线，启动器零改动。"""
+    """AC1/FR7: 默认离线；唯一的启动器豁免是 `--auto` 显式参数，且仍无专属 CMD 配置项。"""
 
-    def test_launcher_untouched(self):
-        self.assertNotIn("checker", _read(REPO / "bin" / "coherd"))
+    def test_launcher_only_spawns_checker_via_auto_flag(self):
+        """checker 只能经 --auto 被拉起: 有 auto 开关 + resolve/brief 分支, 且仍无专属 CMD 配置项。"""
+        text = _read(REPO / "bin" / "coherd")
+        self.assertIn("--auto)", text)
+        self.assertIn('cmd="${COHERD_REVIEWER_CMD:-}"', text)
+        self.assertIn('CHECKER_PANE="$(TAB checker)"', text)
+        self.assertIn('$HOME/.config/coherd/checker.md', text)
+        self.assertNotIn("COHERD_CHECKER_CMD", text)
 
     def test_default_offline_declared(self):
         for name in ("CONTRACT-simple.md", "checker.md"):

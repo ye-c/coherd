@@ -19,11 +19,13 @@ coherd 的配置面很小：各槽位的启动命令 + 布局。所有配置走 
 | `COHERD_LED_CMD` | led | 启动检查者（协调+审查合一）agent 的命令（可带参数） |
 | `COHERD_DEV_CMD` | dev | 启动执行者 agent 的命令（可带参数） |
 
-三角色与 `-s` 互不影响：`-s` 只解析 led/dev 两个 CMD，三角色模式的三个 CMD 在该模式下不使用（反之亦然）。全开模式（`-f/--full`）解析全部五个槽位 CMD（coordinator / executor / reviewer / led / dev）；与 `-s` 互斥，可与 `-e N` 组合（缺省 1），强制 tabs 布局（`-p` 忽略告警、`-t` 冗余），并为辅助角色 libero / orchestrator 预留两个空 tab（不 spawn，由用户手动加载）。simple 模式可选的独立辅助审查角色 checker **无启动器 CMD、无启动配置项**，只在 led 所在 workspace 手动加载（`/coherd checker`）；libero / orchestrator 同样不由启动器拉起。
+三角色与 `-s` 互不影响：`-s` 只解析 led/dev 两个 CMD，三角色模式的三个 CMD 在该模式下不使用（反之亦然）。全开模式（`-f/--full`）解析全部五个槽位 CMD（coordinator / executor / reviewer / led / dev）；与 `-s` 互斥，可与 `-e N` 组合（缺省 1），强制 tabs 布局（`-p` 忽略告警、`-t` 冗余），并为辅助角色 libero / orchestrator 预留两个空 tab（不 spawn，由用户手动加载）。simple 模式可选的独立辅助审查角色 checker **无启动器 CMD、无启动配置项**，默认只在 led 所在 workspace 手动加载（`/coherd checker`）；libero / orchestrator 默认同样不由启动器拉起（例外：`--auto`，见下节）。
 
 **按角色契约分流**：`-f` 要求 `~/.config/coherd/CONTRACT.md` 与 `CONTRACT-simple.md` 同时存在；启动 brief 按角色注入事实源与回执权威——coordinator / executor / reviewer 读 `CONTRACT.md`（回执 `CONTRACT §7 D10`），led / dev 读 `CONTRACT-simple.md`（回执 `CONTRACT-simple §2`）。所有槽位共享同一 ws 短号与同一 session 目录；agent 名保持 `${ws}-<role>`（`-e N≥2` 时 `${ws}-executor-<n>`），不含 line 段。
 
 **`-f` 与 `-s` 互斥**：`coherd -f -s` 报错早退、不创建 workspace。
+
+**全自主模式（`--auto`）**：`coherd init --auto` 隐含 `-f` + 恒 tabs，除 `-f` 的核心槽位（4+N 个，N = `-e` 的 executor 数）外再拉起 3 个辅助角色（libero / orchestrator / checker，各一号）= 默认 8 个 agent / 8 个 tab（`-e N` 时 7+N 个；coord 占 root tab）。辅助角色启动失败 / 识别超时 / blocked 只 WARN 跳过，不终止启动（核心槽位失败仍报错退出）。辅助角色仍**无启动器 CMD 配置项**：默认回退语义最近的核心槽位命令（libero / orchestrator → `COHERD_COORDINATOR_CMD` → `pi`；checker → `COHERD_REVIEWER_CMD` → `pi`），要单独指定用 `--agent libero=<cmd>` / `--agent orchestrator=<cmd>` / `--agent checker=<cmd>`（仅本次运行）。同时启动器把 `--auto` 当作用户显式口令注入 brief（`CONTRACT.md` §13）：coordinator、led、orchestrator 各收一份，各自回一行确认模板；**tick 仍需你侧定时器，启动器不自建**（未配则停摆，只能逐票手动推进）。同 label 已存在时 `--auto`（未配 `init`）仍幂等聚焦退出；要重建请用 `coherd init --auto`。
 
 契约：
 
