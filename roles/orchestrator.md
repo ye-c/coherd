@@ -117,9 +117,10 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 - **数值（唯一定义处）**：巡检最小间隔 **30 分钟**、默认间隔 **1 小时**、同 peer 提醒冷却 **30 分钟**、一次 tick 对同一 peer 消息上限 **≤1 条**。
 - **低于最小间隔的处理**：定时器间隔低于最小间隔（30 分钟） → 提示用户并拒绝执行该 tick（不自行降频、不改间隔、不自行循环）；用户显式指令触发的单次 tick 不受最小间隔约束，但仍受冷却与每 tick 消息上限约束。
 - **无新增事实不发消息**；同一 peer 在冷却窗口内不重发（自主模式下『下一票请求』触发的该次开票除外，见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））；一次 tick 对同一 peer 至多 1 条消息。同 peer 最近提醒时间**持久化在 watch-list 元数据的「提醒冷却」字段**（字段形态与元数据节一致：`{ "<peer>": "<时间>" }`，随 watch-list 落盘，跨回合/重启有效）；重启后读回该字段判冷却。
-- **票闭环判定**：orchestrator 在 tick 内读任务进度列表（唯一进度视图）判定队列项闭环；禁止通过补发完工消息触发推进。自主运行模式下按 `queue[]` 数组序扫描逐个评估可开票项：跳过有未解除 `depends_on`（含平台 blocked-by 证据形态）/ 隔离单元 `(machine, ws, line)` 占用 / 改动面可判重叠的项，**不队头阻塞**；**同一 tick 同一 facilitator 至多 1 票，不同 facilitator（不同线）可同 tick 各开 1 票**。口令转达、后续票提醒占位与升级两档见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不改既有数值、不复制清单。收到 facilitator 单点「下一票请求」视同一次事件触发：该次开票豁免同 peer 冷却、不受定时最小间隔，仍以任务进度列表为权威，受同 tick 同 facilitator ≤1 票 / 同 `(machine, ws, line)` ≤1 active 约束；同一任务 id 的重复请求只开一次票（详见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））。
+- **票闭环判定**：orchestrator 在 tick 内读任务进度列表（唯一进度视图）判定队列项闭环；禁止通过补发完工消息触发推进。自主运行模式下按 `queue[]` 数组序扫描逐个评估可开票项：跳过有未解除 `depends_on`（含平台 blocked-by 证据形态）/ 隔离单元 `(machine, ws, line)` 占用 / 改动面可判重叠的项，**不队头阻塞**；**同一 tick 同一 facilitator 至多 1 票，不同 facilitator（不同线）可同 tick 各开 1 票**。口令转达、后续票提醒占位、升级两档与档 C 决策求助受理见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不改既有数值、不复制清单。收到 facilitator 单点「下一票请求」视同一次事件触发：该次开票豁免同 peer 冷却、不受定时最小间隔，仍以任务进度列表为权威，受同 tick 同 facilitator ≤1 票 / 同 `(machine, ws, line)` ≤1 active 约束；同一任务 id 的重复请求只开一次票（详见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权））。
 - **并行判据（自裁）**：可并行 = 无未解除 `depends_on` 边 + 从 issue 内容可判定与其它候选票改动面不重叠 + 目标隔离单元空闲 + 目标 facilitator 本 tick 未开过票；判不出改动面或依赖不清 → 串行（列不出即串行，不猜）。本期同 ws 至多 1 条 tri 线（`coord`）+ 1 条 simple 线（`led`），line 由 orchestrator 写入/补齐（见「queue[]」）。
 - **并行 active 的 tracker 指针与状态转换顺序（FR14）**：并行模式下 active 队列项必须带非空 `tracker` 指针且指向真实任务记录。开票时该项保持 `queued`（或先置 active 但同批回填），收到 facilitator 开票回执 / 开工 ack 拿到 task id 后**一次写入 `queue[].tracker` 并置 `active`**；禁止出现「active 且空 tracker」瞬时态，无指针不得作为可并行 active 项存在。facilitator 精筛白名单冲突 → `coherd notify` 置 blocked（附 note），不自改队列（定位见 `roles/coordinator.md` / `roles/led.md`）。
+- **档 C 决策求助受理（自主模式）**：收到 facilitator「决策求助」→ 三选一裁决（反馈用户 / 判 blocked 并改安排下一票 / 一句结论回流），细则与边界指针 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权）。裁决仅限队列与方向取舍，**不属「业务裁决」禁令所指的代写 spec/plan 或出审查结论**，不转移审查判定权、不改 4 字段归属。
 - **不自建定时器**：无用户配置的定时器时 orchestrator 不自行建定时器；若经用户授权自建周期任务，须先向用户报一行（间隔 + 删除方式），用户可自行删除。
 
 ## 环节命令映射（orchestrator 相关行）
@@ -132,6 +133,7 @@ tick 是 CONTRACT §7 探活禁令的唯一窄例外，边界如下：
 | facilitator → orchestrator 开票回执 / 开工 ack | `coherd notify` | 单向 |
 | facilitator → orchestrator 队列变更通知（附用户原话） | `coherd notify` | 单向（orchestrator 落盘排队；未加载/失败则 facilitator 上报用户） |
 | orchestrator 向用户汇报 / 逐次授权请求 | `coherd notify` | 单向（只对用户） |
+| facilitator → orchestrator 决策求助 / orchestrator 裁决回流 | `coherd notify` | 单向（送达失败则 facilitator 该票上报用户并挂起） |
 
 ## watch-list
 

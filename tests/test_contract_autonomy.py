@@ -307,6 +307,69 @@ class RevisionRoundTest(unittest.TestCase):
             self.assertNotIn(token, self.doc)
 
 
+class DecisionEscalationTest(unittest.TestCase):
+    """档 C 决策回流（自主模式）：收敛阶梯 / 禁阻塞提问 / orch 三选一裁决。"""
+
+    def setUp(self):
+        self.doc = _read(CONTRACT)
+        self.sec = _section(self.doc, "## 13.")
+        self.assertIsNotNone(self.sec, "CONTRACT 缺 ## 13. 节")
+        self.coord = _read(ROLES / "coordinator.md")
+        self.orch = _read(ROLES / "orchestrator.md")
+
+    def test_ladder_search_optional_then_discuss_then_escalate(self):
+        row = next(ln for ln in self.sec.splitlines() if "决策收敛阶梯" in ln)
+        for anchor in ("非强制检索", "与 reviewer 讨论收敛", "档 C 上报 orchestrator 裁决"):
+            self.assertIn(anchor, row, f"收敛阶梯缺: {anchor}")
+        self.assertLess(row.index("非强制检索"), row.index("档 C 上报 orchestrator 裁决"))
+
+    def test_asking_user_to_block_is_banned(self):
+        row = next(ln for ln in self.sec.splitlines() if "决策收敛阶梯" in ln)
+        self.assertIn("禁止以向用户发问", row)
+        self.assertIn("挂起推进", row)
+
+    def test_tier_c_row_in_closed_list(self):
+        rows = [ln for ln in self.sec.splitlines() if ln.strip().startswith("| 档 C ")]
+        self.assertTrue(rows, "升级封闭清单缺档 C 行")
+        self.assertIn("上报 orchestrator 裁决", rows[0])
+        self.assertIn("其余票照常", rows[0])
+
+    def test_tier_c_request_channel(self):
+        row = next(ln for ln in self.sec.splitlines() if "决策求助与 orch 裁决" in ln)
+        for anchor in ("coherd notify <ws>-orchestrator", "分歧点", "已尝试手段", "不等待"):
+            self.assertIn(anchor, row, f"档 C 求助通道缺: {anchor}")
+
+    def test_orch_three_way_verdict(self):
+        row = next(ln for ln in self.sec.splitlines() if "决策求助与 orch 裁决" in ln)
+        for anchor in ("反馈用户", "判 blocked", "改安排下一票", "给出决策", "决策清单 Dn"):
+            self.assertIn(anchor, row, f"orch 三选一缺: {anchor}")
+
+    def test_tier_a_request_confined_to_user_report(self):
+        row = next(ln for ln in self.sec.splitlines() if "决策求助与 orch 裁决" in ln)
+        self.assertIn("只能选 ①", row)
+        self.assertIn("不代写 spec/plan", row)
+
+    def test_tier_c_request_failure_falls_back_to_user(self):
+        row = next(ln for ln in self.sec.splitlines() if "决策求助与 orch 裁决" in ln)
+        self.assertIn("送达失败", row)
+        self.assertIn("不静默卡死", row)
+
+    def test_coordinator_step0_waives_user_confirmation(self):
+        self.assertIn("自主模式豁免用户确认", self.coord)
+        line = next(ln for ln in self.coord.splitlines() if "自主模式豁免用户确认" in ln)
+        self.assertIn("不得以向用户发问", line)
+        self.assertIn("§13", line)
+
+    def test_orchestrator_accepts_tier_c_requests(self):
+        self.assertIn("**档 C 决策求助受理（自主模式）**", self.orch)
+        line = next(
+            ln for ln in self.orch.splitlines() if ln.startswith("- **档 C 决策求助受理")
+        )
+        for anchor in ("反馈用户", "判 blocked", "不转移审查判定权"):
+            self.assertIn(anchor, line, f"orch 受理条缺: {anchor}")
+        self.assertIn("决策求助", self.orch.split("## 环节命令映射")[1])
+
+
 class AutonomyReverseInjectionTest(unittest.TestCase):
     """反向注入: 删条款 / 抄清单 → 对应守卫转红；合法微调不误红。"""
 
@@ -367,6 +430,30 @@ class AutonomyReverseInjectionTest(unittest.TestCase):
             "不广播也不追问，不做二次确认",
         )
         self._guard(root, AutonomySectionTest, "test_confirmation_template_single_line", False)
+
+    def test_removing_search_optional_fails(self):
+        root = self._mutated_root("roles/CONTRACT.md", "**非强制检索**")
+        self._guard(root, DecisionEscalationTest, "test_ladder_search_optional_then_discuss_then_escalate", True)
+
+    def test_removing_ask_ban_fails(self):
+        root = self._mutated_root("roles/CONTRACT.md", "**禁止以向用户发问 / 等待确认的方式挂起推进**")
+        self._guard(root, DecisionEscalationTest, "test_asking_user_to_block_is_banned", True)
+
+    def test_removing_tier_c_row_fails(self):
+        root = self._mutated_root("roles/CONTRACT.md", "| 档 C |")
+        self._guard(root, DecisionEscalationTest, "test_tier_c_row_in_closed_list", True)
+
+    def test_removing_orch_third_option_fails(self):
+        root = self._mutated_root("roles/CONTRACT.md", "改安排下一票")
+        self._guard(root, DecisionEscalationTest, "test_orch_three_way_verdict", True)
+
+    def test_removing_coord_step0_waiver_fails(self):
+        root = self._mutated_root("roles/coordinator.md", "**自主模式豁免用户确认**")
+        self._guard(root, DecisionEscalationTest, "test_coordinator_step0_waives_user_confirmation", True)
+
+    def test_removing_orch_tier_c_bullet_fails(self):
+        root = self._mutated_root("roles/orchestrator.md", "- **档 C 决策求助受理（自主模式）**：")
+        self._guard(root, DecisionEscalationTest, "test_orchestrator_accepts_tier_c_requests", True)
 
 
 class NodeMissingAndShapeSlotTableTest(unittest.TestCase):
