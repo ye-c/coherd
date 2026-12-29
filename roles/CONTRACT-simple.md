@@ -115,6 +115,8 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 
 **checker 可选复核入口（D3/D4/D5）**：led 可按票向 `<ws>-checker` 请求独立复核（任务名 / tracker / spec / plan / led 自审结论指针 / `git diff` 范围 / `gate` 命令），发出后**事件驱动等待** checker 的单向结论（不轮询、不探活）再交付或合并；checker 按与本节一致的五查与 `CONTRACT.md` §4「五查第 1 查 A/B 重跑判据」执行，只写结论不改产出，结论单向回 led（`notify`）。未请求 checker 时走下方自审循环，无额外提示；请求失败降级与推翻结论规则见 §7 R1/R6 与 `roles/led.md`。
 
+**自主运行模式下的强制复核（覆盖 R1 默认自审）**：进入自主运行模式（`CONTRACT.md` §13）且 **checker 已知在线**（判据 = led 已收到 checker 的 standby 握手或其既往按票结论；不探测、不等待）时，led **每票必须**向 `<ws>-checker` 提按票复核（显式全名，字段同上段），取得其单向结论后方可交付或请求合并；**不得以自审结论交付或请求常设合并**（该票合并前置须有 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件，R6）。复核范围（产出与 led 自审结论）、spec/plan 预审归属（仍 led 自审）与采纳 / 推翻规则不变。checker 无 standby 记录（视为离线）→ 仍按 R1 自审路径，并在交付说明记一行「checker 离线·自审」；请求送达失败 / 拒发 → 视为已离线，按自审链路交付并 `notify` 用户降级（R6 仍逐次）。
+
 **门禁失败三类分流**（simple 模式无第三方，由 led 自行处置）：
 
 1. **环境性失败**（依赖缺失、端口占用、无网络、权限不足）→ **led 不自修宿主环境**：下发前置修复分派（4 字段，边界覆盖该环境项）后重跑，**不计返工轮次**；无法通过分派处理则 `coherd notify` 告知用户。
@@ -156,12 +158,12 @@ led → dev 每条任务**必须**含以下 4 字段，缺失即任务未定义�
 
 simple 模式以"少一个 agent、少一轮通信"换取简易，代价**必须显式**：
 
-- **R1 默认无独立第二意见**：无独立 reviewer 槽位 —— spec/plan 预审、产出审查默认均由 led 自审，**不存在第三方复核**（checker 默认离线）。用户选 simple 即接受此项；需要独立第二意见时可切回三角色模式，或在 led 所在 workspace 按需手动加载 checker 请求按票复核（§1/§4/§6，spec/plan 预审仍归 led 自审）。（用户临时开的外部 session 不改变本条，见 §10。）
+- **R1 默认无独立第二意见**：无独立 reviewer 槽位 —— spec/plan 预审、产出审查默认均由 led 自审，**不存在第三方复核**（checker 默认离线）。用户选 simple 即接受此项；需要独立第二意见时可切回三角色模式，或在 led 所在 workspace 按需手动加载 checker 请求按票复核（§1/§4/§6，spec/plan 预审仍归 led 自审）。（用户临时开的外部 session 不改变本条，见 §10。）**自主运行模式下 checker 已知在线时 R1 例外为强制**：每票必提请 checker 复核（见 §4）。
 - **R2 分派与审查同源**：led 既定 DoD 又判 DoD → 自证风险。缓解：DoD 必须可测（§3 硬要求不变）；dev 交审须附 DoD 自检，led 逐条核验（非凭感觉）。**软缓解，非硬隔离**。
 - **R3 单点**：led pane 挂 = 集群挂（与三角色模式 coordinator 挂同理，非新增风险）。
 - **R4 用户误用**：用户可能把 led 当"全能 agent"直接让其写码。**led 不写码**（§5，沿 `CONTRACT.md` §5 coordinator 行）。
 - **R5 流程降级**：revise 超限无第三方仲裁（§4）；无 libero 旁路槽位（差异总表）。
-- **R6 simple 自审票不享常设合并**：simple 模式 led 自审**不算独立结论**，不满足 orchestrator 常设合并硬前置；该票合并降为**逐次授权**，除非该票实际存在 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件（additive 条件，定义处 `orchestrator.md`）。
+- **R6 simple 自审票不享常设合并**：simple 模式 led 自审**不算独立结论**，不满足 orchestrator 常设合并硬前置；该票合并降为**逐次授权**，除非该票实际存在 checker 出具、`reviewer` 身份字段（`<ws>-checker`）可核且 `head` 可核的 `approve` 结论文件（additive 条件，定义处 `orchestrator.md`）；自主运行模式 + checker 已知在线时该例外为强制路径（§4）。
 
 ## 8. 不变量
 

@@ -62,6 +62,7 @@
 - **等待结论**：发出即转 idle，**事件驱动等待** checker 的 `coherd notify` 结论（`approve:` / `revise:` + 结论文件路径），不轮询、不探活；收到结论后再交付或合并。checker 结论为单向，不产生 led 回执义务。
 - **采纳与推翻**：复核范围限产出与 led 自审结论（spec/plan 预审仍 led 自审）。approve 可作为独立复核证据；led 保留最终交付决定，若推翻 checker 的 `revise` 仍交付，须在 led 自己的结论或交付说明中记推翻理由一句，不代改 checker 结论文件。
 - **请求失败降级**：checker 离线 / `coherd feedback` 送达失败 / 拒发时，led **不自改、不重试、不卡死**——按自审链路交付，并以 `coherd notify` 告知用户降级（R6 仍逐次）。交付后**不向 checker 补发完工知会**。
+- **自主运行模式强制复核**（`roles/CONTRACT.md` §13）：checker 已知在线（已收到其 standby 握手或既往按票结论，不探测、不等待）时，**每票必提请 checker 复核**（显式全名 `feedback`，字段同「按票决定」条），取得单向结论后才交付 / 请求合并；不得以自审结论交付或请求常设合并（须有 checker 的 `approve` 结论文件，`reviewer` / `head` 可核）。无 standby 记录视为离线 → 走自审并在交付说明记一行；请求失败按上条降级并告知用户。spec/plan 预审仍 led 自审。
 
 ## approve / revise 与交付
 

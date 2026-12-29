@@ -206,6 +206,34 @@ class CheckerOptionBScopeGuardTest(unittest.TestCase):
         self.assertIn("三角色审查结论回流", _role("CONTRACT-simple.md"))
 
 
+class CheckerAutonomyMandatoryGuardTest(unittest.TestCase):
+    """自主运行模式 + checker 已知在线 → 每票必提请 checker 复核（覆盖 R1 默认自审）。"""
+
+    def test_simple_contract_mandates_checker_when_online(self):
+        text = _role("CONTRACT-simple.md")
+        self.assertIn("自主运行模式下的强制复核", text)
+        self.assertIn("checker 已知在线", text)
+        self.assertIn("每票必须", text)
+        self.assertIn("不得以自审结论交付或请求常设合并", text)
+
+    def test_online_detection_is_standby_not_probing(self):
+        text = _role("CONTRACT-simple.md")
+        self.assertIn("standby", text)
+        self.assertIn("视为离线", text)
+        self.assertIn("视为已离线", text)
+
+    def test_led_mandates_checker_when_online(self):
+        text = _role("led.md")
+        self.assertIn("自主运行模式强制复核", text)
+        self.assertIn("每票必提请 checker 复核", text)
+        self.assertIn("不得以自审结论交付或请求常设合并", text)
+
+    def test_contract_autonomy_points_to_simple_rule(self):
+        text = _role("CONTRACT.md")
+        self.assertIn("checker 已知在线时每票必提请按票复核", text)
+        self.assertIn("`CONTRACT-simple.md` §4", text)
+
+
 class CheckerVocabularyGuardTest(unittest.TestCase):
     """AC9/D8: 分发、身份、压缩、治理词表一致；SIMPLE_PEER 不动。"""
 
@@ -306,6 +334,30 @@ class CheckerReverseInjectionGuardTest(unittest.TestCase):
     def test_removing_simple_identity_from_orchestrator_fails_guard(self):
         root = self._mutated_root("roles/orchestrator.md", "**仅 simple checker 结论**须只读核验独立审查者身份字段（`reviewer`）")
         self._guard_must_fail(root, CheckerDelegationEffectGuardTest, "test_orchestrator_additive_and_simple_only_identity")
+
+    def test_removing_autonomy_mandate_from_simple_contract_fails_guard(self):
+        root = self._mutated_root("roles/CONTRACT-simple.md", "不得以自审结论交付或请求常设合并")
+        self._guard_must_fail(
+            root,
+            CheckerAutonomyMandatoryGuardTest,
+            "test_simple_contract_mandates_checker_when_online",
+        )
+
+    def test_removing_autonomy_mandate_from_led_fails_guard(self):
+        root = self._mutated_root("roles/led.md", "每票必提请 checker 复核")
+        self._guard_must_fail(
+            root,
+            CheckerAutonomyMandatoryGuardTest,
+            "test_led_mandates_checker_when_online",
+        )
+
+    def test_removing_autonomy_pointer_from_contract_fails_guard(self):
+        root = self._mutated_root("roles/CONTRACT.md", "checker 已知在线时每票必提请按票复核")
+        self._guard_must_fail(
+            root,
+            CheckerAutonomyMandatoryGuardTest,
+            "test_contract_autonomy_points_to_simple_rule",
+        )
 
 
 if __name__ == "__main__":
