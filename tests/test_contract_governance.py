@@ -621,8 +621,11 @@ class DynamicFocusGuardTest(unittest.TestCase):
         self.assertIn("focus_source", self.gov)
         self.assertIn("draft_ms", self.gov)
         self.assertIn("input_chars", self.gov)
+        self.assertIn("truncated", self.gov)
         self.assertIn("fail_reason", self.gov)
+        self.assertIn("draft_discarded", self.gov)
         self.assertIn("focus_source", self.ext)
+        self.assertIn("draft_discarded", self.ext)
 
     def test_l1_drafting_does_not_read_global_task_records(self):
         self.assertIn("不读全局任务记录", self.gov)

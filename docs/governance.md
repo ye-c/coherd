@@ -108,7 +108,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 - **混合聚焦**：压缩聚焦文本 = 固定静态骨架（角色身份与契约指针、在途指针类别、丢弃清单、非行动指令约束）+ 可选动态具体事实段；静态骨架始终保留，动态段不得稀释或覆盖静态红线。
 - **输入与输出预算**：仅用当前已加载模型起草一次；输入从会话历史提取并按头尾预算截断（头≤8000 字符、尾≤32000 字符且尾部为主，中间标注 `[...省略...]`），单次调用输出上限≤2048 tokens（`maxTokens`），硬超时≤10 秒；草稿本地硬截断≤1500 字符（截断后仍属来源 `dynamic`）。
 - **失败退静态**：无模型、超时、异常、输出为空、仅思考块或 provider 侧长度截断（`stopReason=length`）→ 审计标记为回退静态（`fallback`），退回纯静态骨架照常发起压缩，不得为起草失败放弃压缩。
-- **二次安全校验与一次性降级**：只读预判 → await 起草 → 复查安全边界、快照指纹（条目数 + 最后条目 id）与 await 期间是否有压缩；若边界已离开、期间发生任何来源压缩、快照变化或重评非压缩 → 弃草案、零状态副作用，并置一次性静态降级标志（下一次触发跳过起草直接静态压缩一次，随后恢复）。
+- **二次安全校验与一次性降级**：只读预判 → await 起草 → 复查安全边界、快照指纹（条目数 + 最后条目 id）与 await 期间是否有压缩；若边界已离开、期间发生任何来源压缩、快照变化或重评非压缩 → 弃草案并记 `draft_discarded` 审计（原因枚举：`boundary` / `snapshot` / `compacted` / `reeval`，不含正文）、零状态副作用，并在开启 `dynamicFocus` 时置一次性静态降级标志（下一次触发跳过起草直接静态压缩一次，随后恢复）。
 - **红线约束**：起草只陈述客观事实指针，不得写成压缩后的行动指令；自动治理扩展**不读全局任务记录**或外部任务文件，不引入新外部依赖。
 
 **契约重读文本（任何来源的压缩完成后主动触发一次轻量回合）：**
@@ -138,7 +138,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 - 配置文件：`<配置根>/governance.json`（可选，缺省用 §3 默认值；只写要覆盖的键）。**配置解析失败**（非法 JSON/类型错/非整数/越界/未知键）→ 自动压缩停止（按停用处理）并一次性通知用户（`ui.notify` + 审计 `config_error`）。
 - 状态文件：**每会话独立文件** `<配置根>/governance/state/<sessionKey 安全化>-<sha256 前 8 位>.json`（短哈希后缀防截断/替换碰撞）（内容：冷却时间、自动压缩次数、回顶计数、熔断状态、卡住计数、通知标志）；多会话并行互不覆盖，重载后按 sessionKey 恢复；写入用**原子替换**（临时文件 + 重命名，不产生半写）；sessionKey 中的非法字符替换为 `_` 防路径穿越。
   状态文件名升级（加短哈希后缀）后**旧状态文件不迁移**：旧文件名（无后缀）不再命中，冷却/次数/回顶/熔断/卡住计数从新文件重置（可删除旧文件）；不做迁移属已知取舍。
-- 审计文件：`<配置根>/governance/audit.jsonl`（单行 JSON：`ts` / `session` / `role` / `event`（soft/compact_request/compact_complete/compact_failed/back_to_back/breaker/stuck/cooldown_skip/cap_skip/config_error 等）/`detail`；`compact_request` 记录 `reason` / `percent` / `tokens` / `focus_source`（`static` / `dynamic` / `fallback`）/ `draft_ms` / `input_chars` / `attempts` / 可选 `fail_reason`）；**不含秘密**（不落消息正文、草稿或请求片段、不写 API key）。
+- 审计文件：`<配置根>/governance/audit.jsonl`（单行 JSON：`ts` / `session` / `role` / `event`（soft/compact_request/compact_complete/compact_failed/back_to_back/breaker/stuck/cooldown_skip/cap_skip/config_error/draft_discarded 等）/`detail`；`compact_request` 记录 `reason` / `percent` / `tokens` / `focus_source`（`static` / `dynamic` / `fallback`）/ `draft_ms` / `input_chars` / `truncated` / `attempts` / 可选 `fail_reason`；弃草案记 `draft_discarded` 事件且 `reason` 取值 `boundary` / `snapshot` / `compacted` / `reeval`）；**不含秘密**（不落消息正文、草稿或请求片段、不写 API key）。
 - 外部兜底冷却记录：`<配置根>/governance/compact-state.json`（`{ "<peer>": {"last_compact_at": <epoch 秒>, "force": <bool 用户显式触发标记>} }`）。
 - 以上全部写**配置目录**（不落业务仓库）；写入失败不阻塞主流程（以 best-effort 处理，不抛到角色回合里）。
 - **无 UI 可见通道**：`ctx.hasUI` 为假时，用户可见通道 = 上述审计文件路径（扩展在回合内也可用一行提示文本带出该路径）。

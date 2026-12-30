@@ -452,6 +452,7 @@ export interface DraftResult {
   source: FocusSource;
   draftMs: number;
   inputChars: number;
+  truncated: boolean;
   attempts: number;
   failReason?: string;
 }
@@ -468,26 +469,48 @@ export async function draftDynamicFocus(
       source: "fallback",
       draftMs: Date.now() - startTime,
       inputChars: 0,
-      attempts: 1,
+      truncated: false,
+      attempts: 0,
       failReason: "model_unavailable",
     };
   }
 
-  const entries = ctx.sessionManager?.getEntries?.() ?? [];
-  const rawText = extractSessionText(entries);
-  const truncated = truncateHeadTail(rawText, 8000, 32000, "\n[...省略...]\n");
-  const inputChars = truncated.length;
-
-  const context = {
-    systemPrompt: DRAFT_SYSTEM_PROMPT,
-    messages: [
-      {
-        role: "user" as const,
-        content: DRAFT_USER_PROMPT_PREFIX + truncated,
-        timestamp: Date.now(),
-      },
-    ],
+  let rawText = "";
+  let isTruncated = false;
+  let truncatedText = "";
+  let inputChars = 0;
+  let context: {
+    systemPrompt: string;
+    messages: [{ role: "user"; content: string; timestamp: number }];
   };
+
+  try {
+    const entries = ctx.sessionManager?.getEntries?.() ?? [];
+    rawText = extractSessionText(entries);
+    isTruncated = rawText.length > 8000 + 32000;
+    truncatedText = truncateHeadTail(rawText, 8000, 32000, "\n[...省略...]\n");
+    inputChars = truncatedText.length;
+    context = {
+      systemPrompt: DRAFT_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: "user" as const,
+          content: DRAFT_USER_PROMPT_PREFIX + truncatedText,
+          timestamp: Date.now(),
+        },
+      ],
+    };
+  } catch {
+    return {
+      draft: null,
+      source: "fallback",
+      draftMs: Date.now() - startTime,
+      inputChars: 0,
+      truncated: false,
+      attempts: 0,
+      failReason: "error",
+    };
+  }
 
   const abortController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -507,6 +530,7 @@ export async function draftDynamicFocus(
           source: "fallback",
           draftMs: Date.now() - startTime,
           inputChars,
+          truncated: isTruncated,
           attempts: 1,
           failReason: "timeout",
         });
@@ -537,6 +561,7 @@ export async function draftDynamicFocus(
           source: "fallback",
           draftMs: Date.now() - startTime,
           inputChars,
+          truncated: isTruncated,
           attempts: 1,
           failReason: "timeout",
         };
@@ -550,6 +575,7 @@ export async function draftDynamicFocus(
           source: "fallback",
           draftMs: Date.now() - startTime,
           inputChars,
+          truncated: isTruncated,
           attempts: 1,
           failReason: "length_truncated",
         };
@@ -561,6 +587,7 @@ export async function draftDynamicFocus(
           source: "fallback",
           draftMs: Date.now() - startTime,
           inputChars,
+          truncated: isTruncated,
           attempts: 1,
           failReason: hasThinking ? "thinking_only" : "empty_output",
         };
@@ -573,6 +600,7 @@ export async function draftDynamicFocus(
           source: "fallback",
           draftMs: Date.now() - startTime,
           inputChars,
+          truncated: isTruncated,
           attempts: 1,
           failReason: "empty_output",
         };
@@ -583,6 +611,7 @@ export async function draftDynamicFocus(
         source: "dynamic",
         draftMs: Date.now() - startTime,
         inputChars,
+        truncated: isTruncated,
         attempts: 1,
       };
     } catch {
@@ -592,6 +621,7 @@ export async function draftDynamicFocus(
           source: "fallback",
           draftMs: Date.now() - startTime,
           inputChars,
+          truncated: isTruncated,
           attempts: 1,
           failReason: "timeout",
         };
@@ -601,6 +631,7 @@ export async function draftDynamicFocus(
         source: "fallback",
         draftMs: Date.now() - startTime,
         inputChars,
+        truncated: isTruncated,
         attempts: 1,
         failReason: "error",
       };
@@ -952,6 +983,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       source: "static",
       draftMs: 0,
       inputChars: 0,
+      truncated: false,
       attempts: 0,
     };
 
@@ -971,9 +1003,19 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       const safe = safeBoundary(ctx);
       const sameSnapshot = isSameSnapshot(snapshotBefore, snapshotAfter);
 
-      if (inFlightCompactDuringDraft || !safe || !sameSnapshot) {
-        // 边界已离开 / 期间发生任何来源压缩 / 快照变化 → 弃草案、零状态副作用，置一次性静态降级
-        oneShotStaticDegraded = true;
+      if (inFlightCompactDuringDraft) {
+        audit("draft_discarded", { reason: "compacted" });
+        if (config.dynamicFocus) oneShotStaticDegraded = true;
+        return;
+      }
+      if (!safe) {
+        audit("draft_discarded", { reason: "boundary" });
+        if (config.dynamicFocus) oneShotStaticDegraded = true;
+        return;
+      }
+      if (!sameSnapshot) {
+        audit("draft_discarded", { reason: "snapshot" });
+        if (config.dynamicFocus) oneShotStaticDegraded = true;
         return;
       }
     } else if (oneShotStaticDegraded) {
@@ -983,6 +1025,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
         source: "static",
         draftMs: 0,
         inputChars: 0,
+        truncated: false,
         attempts: 0,
       };
     }
@@ -991,7 +1034,8 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     const latestUsage = (ctx.getContextUsage() as ContextUsageLike | undefined) ?? usage;
     const ev = evaluate(state, config, latestUsage, Date.now());
     if (ev.action.kind !== "compact") {
-      oneShotStaticDegraded = true;
+      audit("draft_discarded", { reason: "reeval" });
+      if (config.dynamicFocus) oneShotStaticDegraded = true;
       return;
     }
 
@@ -1008,6 +1052,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       focus_source: draftResult.source,
       draft_ms: draftResult.draftMs,
       input_chars: draftResult.inputChars,
+      truncated: draftResult.truncated,
       attempts: draftResult.attempts,
     };
     if (draftResult.failReason) {

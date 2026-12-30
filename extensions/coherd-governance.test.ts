@@ -1443,7 +1443,26 @@ describe("动态聚焦起草（issue 47）纯逻辑", () => {
     expect(res.source).toBe("fallback");
     expect(res.failReason).toBe("model_unavailable");
     expect(res.draft).toBeNull();
-    expect(res.attempts).toBe(1);
+    expect(res.attempts).toBe(0);
+  });
+
+  test("draftDynamicFocus：会话提取抛错时纳入 catch 退回静态且 attempts=0", async () => {
+    const mockCtx = {
+      model: { id: "m1" },
+      modelRegistry: {
+        streamSimple: () => ({ result: async () => ({ stopReason: "stop" }) }),
+      },
+      sessionManager: {
+        getEntries: () => {
+          throw new Error("corrupted session");
+        },
+      },
+    };
+    const res = await draftDynamicFocus(mockCtx, 1000);
+    expect(res.source).toBe("fallback");
+    expect(res.failReason).toBe("error");
+    expect(res.draft).toBeNull();
+    expect(res.attempts).toBe(0);
   });
 
   test("draftDynamicFocus：成功起草返回动态来源与截断文本，且选项含 reasoning: 'off'", async () => {
@@ -1627,6 +1646,7 @@ describe("动态聚焦起草（issue 47）接线与时序", () => {
         const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
         expect(audit).toContain('"focus_source":"dynamic"');
         expect(audit).toContain('"attempts":1');
+        expect(audit).toContain('"truncated":false');
         expect(audit).toContain('"draft_ms":');
         expect(audit).toContain('"input_chars":');
         // 审计不含正文与秘密
@@ -1665,8 +1685,11 @@ describe("动态聚焦起草（issue 47）接线与时序", () => {
         h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
         await h.handlers.agent_settled({}, h.ctx);
 
-        // 离开安全边界 → 本次放弃压缩
+        // 离开安全边界 → 本次放弃压缩，记录 draft_discarded reason=boundary
         expect(h.compactCallsRef()).toBe(0);
+        const auditDiscarded = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(auditDiscarded).toContain('"event":"draft_discarded"');
+        expect(auditDiscarded).toContain('"reason":"boundary"');
 
         // 恢复安全边界，下一次触发时一次性静态降级（跳过起草，直接静态压缩）
         h.setIdle(true);
@@ -1713,6 +1736,9 @@ describe("动态聚焦起草（issue 47）接线与时序", () => {
         await h.handlers.agent_settled({}, h.ctx);
 
         expect(h.compactCallsRef()).toBe(0);
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"event":"draft_discarded"');
+        expect(audit).toContain('"reason":"snapshot"');
       },
     );
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1749,6 +1775,9 @@ describe("动态聚焦起草（issue 47）接线与时序", () => {
 
         // 外部压缩已发生，扩展起草返回后弃草案，不重复调用 ctx.compact
         expect(h.compactCallsRef()).toBe(0);
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"event":"draft_discarded"');
+        expect(audit).toContain('"reason":"compacted"');
       },
     );
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1858,6 +1887,82 @@ describe("动态聚焦起草（issue 47）接线与时序", () => {
 
         const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
         expect(audit).toContain('"reason":"backstop"');
+        expect(audit).toContain('"focus_source":"dynamic"');
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC4：起草返回后重评为非 compact → 弃草案并记录 reeval 审计", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-reeval");
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => ({
+        result: async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          // 模拟起草期间用量骤降（例如外部清理），重评时不再需要压缩
+          h.setUsage({ tokens: 10_000, contextWindow: 200_000, percent: 10 });
+          return {
+            content: [{ type: "text", text: "草案文本" }],
+            stopReason: "stop",
+          };
+        },
+      }),
+    };
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        expect(h.compactCallsRef()).toBe(0);
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"event":"draft_discarded"');
+        expect(audit).toContain('"reason":"reeval"');
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC3：超输入预算时截断并在 compact_request 审计记录 truncated=true", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-trunc");
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => ({
+        result: async () => ({
+          content: [{ type: "text", text: "截断输入的在途事实" }],
+          stopReason: "stop",
+        }),
+      }),
+    };
+    // 构造超 40000 字符的历史消息
+    const hugeMsg = "X".repeat(50000);
+    (h.ctx as any).sessionManager.getEntries = () => [
+      { id: "m-huge", message: { role: "user", content: hugeMsg } },
+    ];
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        expect(h.compactCallsRef()).toBe(1);
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"truncated":true');
         expect(audit).toContain('"focus_source":"dynamic"');
       },
     );
