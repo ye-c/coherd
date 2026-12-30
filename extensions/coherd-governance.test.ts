@@ -755,6 +755,66 @@ describe("激活时序：事件驱动重试（issue #35）", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  test("session_compact 兜底激活：启动未激活（/reload 后立即压缩）→ 同事件激活、记账并投递重读", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const sock = path.join(dir, "herdr.sock");
+    const fake: FakeHerdr = { agents: [], calls: 0 };
+    const srv = await startFakeHerdr(sock, fake);
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(LOW_THRESHOLD));
+
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: undefined,
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: sock,
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        expect(auditEvents(dir)).toEqual([]); // 启动时角色名尚不可查
+        fake.agents = [{ pane_id: "p1", name: "w9-executor" }];
+        // 无中间 turn_end / agent_settled：压缩完成事件自身兜底激活
+        await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+        expect(auditEvents(dir)).toEqual(["activated", "compact_complete"]);
+        expect(fs.existsSync(statePath(dir, "sess-1"))).toBe(true);
+        await new Promise((r) => setTimeout(r, 5));
+        expect(h.sent.length).toBe(1);
+        expect(h.sent[0].text).toBe(renderReloadText("executor"));
+      },
+    );
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("session_compact 兜底激活失败 → 保持未激活零副作用（不置 pending、不投递）", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      {
+        COHERD_CONFIG_HOME: dir,
+        COHERD_ROLE: undefined,
+        HERDR_AGENT_NAME: undefined,
+        HERDR_WORKSPACE_ID: "w9",
+        HERDR_PANE_ID: "p1",
+        HERDR_SOCKET_PATH: path.join(dir, "missing.sock"),
+      },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+      },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    expect(auditEvents(dir)).toEqual([]);
+    expect(h.sent.length).toBe(0);
+    expect(fs.existsSync(statePath(dir, "sess-1"))).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   test("始终解析失败 → 保持未激活、零副作用（不压缩/不写 state/不写审计/不发消息）", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
     fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(LOW_THRESHOLD));

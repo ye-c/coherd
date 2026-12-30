@@ -711,7 +711,9 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
   });
 
   pi.on("session_compact", async (event: { reason: string; willRetry?: boolean }, ctx: ExtensionContext) => {
-    if (!role) return;
+    // 兜底激活：/reload、/resume 等换新扩展实例后可能未及激活就压缩（如 /reload 后立即 /compact-focus），
+    // 此处按同一判据重试解析；失败保持未激活零副作用（不置 pending、不投递）
+    if (!role && !(await tryActivate(ctx))) return;
     // 审计记自家动作原因（auto/backstop）优先于宿主事件通用 reason（manual/overflow/threshold）
     const actionReason = pendingAction ?? event.reason;
     if (state) {
@@ -742,7 +744,8 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
   });
 
   pi.on("session_compact_failed", async (event: { reason: string; errorMessage?: string; aborted?: boolean }, ctx: ExtensionContext) => {
-    if (!role) return;
+    // 兜底激活同 session_compact：未激活且解析失败 → 零副作用（不通知、不写审计）
+    if (!role && !(await tryActivate(ctx))) return;
     // 失败单通道：清理待定状态（失败不重读），审计与通知只在此事件上报一次（onError 回调不重复上报）
     pendingAction = null;
     pendingReload = null;

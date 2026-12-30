@@ -31,7 +31,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 非 coherd 会话、无法确定角色（无 env / 无 socket / socket 查询失败）→ **不激活**：不压缩、不注入重载消息、不写状态。
 **激活范围如实说明**：激活仅依据显式 env / agent 名是否属角色词汇，**不校验该会话是否加载过角色契约**；扩展全局安装时，任何被命名为角色名的普通 pi 会话（命名巧合）也可能被激活；不需要时在 `governance.json` 写 `{"enabled": false}` 停用或卸载扩展（见 §9）。
 
-**激活时序（延迟/重试激活）**：coherd 启动器先 `pane run` 起进程，检测到 agent 就绪后才 `herdr agent rename` 为 `<ws>-<role>`，且不注入角色环境变量 → `session_start` 事件时角色名常尚不可查。扩展此时**不把未激活固定下来**：在后续 `turn_end` / `agent_settled` 回合边界事件按同一判据重试解析（每事件至多一次，事件驱动，不建定时器、不 sleep、不轮询）；首次解析出合法角色后完成一次性初始化（state + `activated` 审计恰一次）并锁定不再重查。成功前保持未激活且零副作用（不压缩、不写 state、不发消息）。手动加载/改名场景同样适用；`session_start` 已能解析的路径行为不变（只初始化一次）。
+**激活时序（延迟/重试激活）**：coherd 启动器先 `pane run` 起进程，检测到 agent 就绪后才 `herdr agent rename` 为 `<ws>-<role>`，且不注入角色环境变量 → `session_start` 事件时角色名常尚不可查。扩展此时**不把未激活固定下来**：在后续 `turn_end` / `agent_settled` 回合边界事件以及 `session_compact` / `session_compact_failed` 压缩事件（`/reload` 后未及激活就压缩的兜底）按同一判据重试解析（每事件至多一次，事件驱动，不建定时器、不 sleep、不轮询）；首次解析出合法角色后完成一次性初始化（state + `activated` 审计恰一次）并锁定不再重查。成功前保持未激活且零副作用（不压缩、不写 state、不发消息）。手动加载/改名场景同样适用；`session_start` 已能解析的路径行为不变（只初始化一次）。
 
 ## 3. 默认参数（唯一定义处）
 
