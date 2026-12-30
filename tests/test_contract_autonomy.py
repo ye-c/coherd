@@ -616,5 +616,20 @@ class NodeMissingAndShapeSlotTableTest(unittest.TestCase):
             self.assertNotIn("及未来扩展", doc)
 
 
+class Issue49CoordinatorClausesTest(unittest.TestCase):
+    """issue #49 FR1 (P1a) / FR9 (P5): coordinator.md 的线清理双条件与窗口冻结。"""
+
+    def setUp(self):
+        self.coord = _read(ROLES / "coordinator.md")
+
+    def test_fr1_line_clear_and_merged_readings(self):
+        for anchor in ("线清空", "已合并 ≠ 可清", "禁按命名模式"):
+            self.assertIn(anchor, self.coord, f"FR1 缺失锚点: {anchor}")
+
+    def test_fr9_window_frozen_snapshot(self):
+        for anchor in ("标定日", "数据指纹"):
+            self.assertIn(anchor, self.coord, f"FR9 缺失锚点: {anchor}")
+
+
 if __name__ == "__main__":
     unittest.main()

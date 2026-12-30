@@ -1025,6 +1025,29 @@ class RealReverseInjectionTest(unittest.TestCase):
             root, OrchestratorBoundaryGovernanceTest, "test_governance_observation_only"
         )
 
+class Issue49LongRunClausesTest(unittest.TestCase):
+    """issue #49 FR2/FR6/FR7/FR8/FR10（P1b/P2/P3/P7/P10）: orchestrator.md 锚点唯一落点。"""
+
+    def setUp(self):
+        self.doc = _read("orchestrator.md")
+
+    def test_fr2_merge_no_delete_branch(self):
+        self.assertIn("--delete-branch", self.doc)
+
+    def test_fr6_core_change_hold(self):
+        for anchor in ("标 hold", "禁自造枚举"):
+            self.assertIn(anchor, self.doc, f"FR6 缺失锚点: {anchor}")
+
+    def test_fr7_rerun_only_environmental_triaged(self):
+        self.assertIn("环境性且已分诊", self.doc)
+
+    def test_fr8_green_merge_without_piling(self):
+        self.assertIn("绿即合", self.doc)
+
+    def test_fr10_user_signoff_credential(self):
+        self.assertIn("user-signoff", self.doc)
+
+
 class MainGuardPlacementTest(unittest.TestCase):
     """issue #40: 守护测试 main 块必须在文件末尾（全部测试类之后），否则直跑漏收集新类。"""
 

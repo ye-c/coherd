@@ -20,7 +20,7 @@
 - **自主运行模式**：用户口令门控的连续推进（口令转发、后续票提醒、升级两档 + 档 C 决策回流）见 `roles/CONTRACT.md` §13. 自主运行模式（用户口令授权），不复述。
 - **多线并行职责（线 worktree 自建自清 + plan 精筛）**：
   - **本票工作根 / 主线基线 / diff 基线**：统一引用 `roles/CONTRACT.md` §3 gate 条（机读 tracker `worktree`，空则仓库根；不靠消息文本）。门禁命令按本票工作根编写，不写死主 checkout 路径。
-  - **线工作树生命周期（FR6）**：线首票分派前在仓库外兄弟目录 `../<repo>-<line>` 建 worktree（§12 一次性运维动作，建前确认主 checkout `git status --porcelain` 为空），跨票复用；每票在该线工作树内从**主线基线**（主 checkout 当前主线分支 HEAD，切前确认干净，需更新先 fetch/pull）切票分支 `line/<line>/<任务标识>`；落 tracker 时用 `coherd task new --worktree <工作树绝对路径>` 写入本票工作根；合并在平台侧进行，下一票从最新主线 HEAD 切新分支；线清空且已合并后 `worktree remove` 并删除本地票分支（§12 授权），主 checkout 保持干净。
+  - **线工作树生命周期（FR6）**：线首票分派前在仓库外兄弟目录 `../<repo>-<line>` 建 worktree（§12 一次性运维动作，建前确认主 checkout `git status --porcelain` 为空），跨票复用；每票在该线工作树内从**主线基线**（主 checkout 当前主线分支 HEAD，切前确认干净，需更新先 fetch/pull）切票分支 `line/<line>/<任务标识>`；落 tracker 时用 `coherd task new --worktree <工作树绝对路径>` 写入本票工作根；合并在平台侧进行，下一票从最新主线 HEAD 切新分支；线清空且已合并后 `worktree remove` 并删除本地票分支（§12 授权），主 checkout 保持干净。**读法**：「线清空」= 该线无在途任务 / 在途长跑；**已合并 ≠ 可清**；禁按命名模式或单条件批量清 worktree；`--delete-branch` 指针见 `roles/orchestrator.md` §授权分级。
   - **线环境差异（FR13）**：新工作树是干净检出（无依赖目录/缓存）；线初始化依赖由 facilitator 预置，或门禁自带依赖；并行门禁若占共享端口/本地库，须在方案门禁初稿约定隔离。会话临时文件按线落 `<tmp>/<line>/`，清理只清本线子目录。
   - **plan 白名单精筛（FR5 / nit 2 时序）**：**本线 plan 白名单先落盘**，再读同 ws 其它线在途 plan 白名单校验——避免两 facilitator 同 tick 并发定稿都在对方落盘前检查；定位方式 = 读 watch-list `queue[].tracker`（`queue[]` 的 `tracker` 指针）→ 该 tracker frontmatter `parent_spec` → 同 session 目录 `<spec_id>.plan.md`。交集非空时**不得自改队列、不得发并行分派**，经队列变更通道 `coherd notify` orchestrator 将该队列项置 `blocked`（附 note）；跨线合并顺序由 orchestrator / 用户预排；后合线 rebase 致 head 变更则旧 approve 自动失效，重跑门禁并重新交审（CONTRACT §4）。
 
@@ -88,6 +88,7 @@
 
 **Step 0 意图澄清（拆票前）**
 - 用户意图模糊或偏大时，先提 **2~3 个边界/异常反问**（谁用、失败时怎样、什么明确不做）。
+- **窗口冻结**：涉及分析窗口的需求，窗口 = 标定日数据快照（附数据指纹），不随「最新交易日」口径自动全量重跑；仅引擎换代或显式重标定才重跑。
 - 产出验收标准（Given-When-Then 式）+ 明确的 Non-goals，经用户确认后才进入规格阶段。
 - 简单明确的意图可跳过反问，但验收标准与 Non-goals 仍要落成文字。
 - **自主模式豁免用户确认**：自主运行模式（`roles/CONTRACT.md` §13）下本轮反问**自答**，答复与理由落 spec 决策清单 Dn，**不得以向用户发问 / 等待确认挂起推进**；自解与 reviewer 讨论后仍无定论 → 按 §13 档 C 上报 orchestrator 裁决，不复述清单。
@@ -106,6 +107,7 @@
 - 必填：现状差异分析（现有 vs 目标）、架构调整说明、**改动文件白名单**（新增/修改 + 影响范围，executor 唯一改动面）、迁移与回滚。
 - **第二使用点**：新增抽象 / 配置 / 参数须列出第二使用点（现存代码，或本 plan 改动落地后的真实调用 / 取值点；总计 ≥2 个使用点，指名文件 + 符号）；列不出 → 删，或回写 spec 决策 Dn（附理由）走豁免（判据定义见 CONTRACT §0「过度设计 / YAGNI」）。核查人：reviewer 预审。
 - 元数据四键：`kind: plan`，`parent_spec` = 同标识 spec id。骨架取 `~/.config/coherd/templates/plan.template.md`。
+- **窗口冻结**：分析窗口按标定日快照冻结（附数据指纹），不随「最新交易日」口径自动全量重跑；仅引擎换代或显式重标定才重跑。
 - 任务只连 `parent_spec`，不新增方案指针（CONTRACT §3）；依赖关系留任务正文手记，不进 CLI。
 
 **预审与拆票**

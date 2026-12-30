@@ -281,5 +281,22 @@ class MultiLineAndFullOpenSpecTest(unittest.TestCase):
         self.assertIn("新集群启动/重建允许新建最新目录", _section(CONTRACT, "## 3. "))
 
 
+class Issue49GateAndTmpTest(unittest.TestCase):
+    """issue #49 FR3/FR4 (P8) / FR5 (P9): CONTRACT 门禁取自分支树与长跑产物落盘纪律。"""
+
+    def setUp(self):
+        self.doc = _text(CONTRACT)
+
+    def test_fr3_gate_from_branch_tree(self):
+        self.assertIn("取自分支树", self.doc)
+
+    def test_fr4_rebase_recounts_rounds(self):
+        sec = _section(CONTRACT, "## 4. ").split("门禁执行边界", 1)[-1]
+        self.assertIn("计入", sec)
+
+    def test_fr5_tmp_not_delivery_face(self):
+        self.assertIn("临时区非交付面", self.doc)
+
+
 if __name__ == "__main__":
     unittest.main()
