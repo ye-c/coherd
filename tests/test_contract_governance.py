@@ -591,5 +591,45 @@ class InstallScriptBehaviorTest(unittest.TestCase):
                     f.name,
                 )
 
+
+class DynamicFocusGuardTest(unittest.TestCase):
+    """issue #47: 动态 focus 起草与治理口径同步守护。"""
+
+    def setUp(self):
+        self.gov = _read(DOCS / "governance.md")
+        self.ext = _read(EXT)
+
+    def test_dynamic_focus_config_key_documented_and_implemented(self):
+        self.assertIn("dynamicFocus", self.gov)
+        self.assertIn("dynamicFocus", self.ext)
+
+    def test_dynamic_focus_default_false(self):
+        self.assertIn("dynamicFocus: false", self.ext)
+
+    def test_mixed_focus_and_static_skeleton_preserved(self):
+        self.assertIn("静态骨架", self.gov)
+        self.assertIn("FOCUS_TEMPLATE", self.ext)
+        self.assertIn("renderFocusInstructions", self.ext)
+
+    def test_drafting_budget_and_timeout_documented(self):
+        self.assertIn("8000", self.gov)
+        self.assertIn("32000", self.gov)
+        self.assertIn("1500", self.gov)
+        self.assertIn("10 秒", self.gov)
+
+    def test_audit_focus_fields_documented_and_implemented(self):
+        self.assertIn("focus_source", self.gov)
+        self.assertIn("draft_ms", self.gov)
+        self.assertIn("input_chars", self.gov)
+        self.assertIn("truncated", self.gov)
+        self.assertIn("fail_reason", self.gov)
+        self.assertIn("draft_discarded", self.gov)
+        self.assertIn("focus_source", self.ext)
+        self.assertIn("draft_discarded", self.ext)
+
+    def test_l1_drafting_does_not_read_global_task_records(self):
+        self.assertIn("不读全局任务记录", self.gov)
+
+
 if __name__ == "__main__":
     unittest.main()
