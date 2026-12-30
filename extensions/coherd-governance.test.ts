@@ -14,17 +14,25 @@ import {
   renderReloadText,
   stateFileFor,
   autoThresholdPercent,
+  cleanAndTruncateDraft,
   configHome,
+  draftDynamicFocus,
   evaluate,
+  extractAssistantText,
+  extractSessionText,
+  getSessionSnapshot,
   governancePaths,
   isSafeBoundary,
+  isSameSnapshot,
   newGovState,
   onCompactComplete,
   onNewReading,
   parseConfig,
   recordTurnProgress,
   reloadSendOptions,
+  renderFocusInstructions,
   resolveActivation,
+  truncateHeadTail,
   type GovState,
 } from "./coherd-governance.ts";
 
@@ -1291,6 +1299,566 @@ describe("issue #38 残余小修", () => {
         // 旧读数仍是 80%，但尚未产生新请求读数 → 安全边界不得再触发硬底档
         await h.handlers.agent_settled({}, h.ctx);
         expect(h.compactCallsRef()).toBe(1);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("动态聚焦起草（issue 47）纯逻辑", () => {
+  test("配置：dynamicFocus 默认 off，布尔值校验", () => {
+    expect(DEFAULT_CONFIG.dynamicFocus).toBe(false);
+    const p1 = parseConfig("");
+    expect(p1.config.dynamicFocus).toBe(false);
+
+    const p2 = parseConfig(JSON.stringify({ dynamicFocus: true }));
+    expect(p2.error).toBeNull();
+    expect(p2.config.dynamicFocus).toBe(true);
+
+    const p3 = parseConfig(JSON.stringify({ dynamicFocus: "true" }));
+    expect(p3.error).toContain("dynamicFocus 须为 boolean");
+    expect(p3.config.enabled).toBe(false);
+  });
+
+  test("truncateHeadTail：预算内原样返回，超预算头尾截断并标注省略", () => {
+    const short = "hello coherd";
+    expect(truncateHeadTail(short, 8000, 32000)).toBe(short);
+
+    const head = "H".repeat(10000);
+    const mid = "M".repeat(5000);
+    const tail = "T".repeat(40000);
+    const longText = head + mid + tail;
+    const truncated = truncateHeadTail(longText, 8000, 32000);
+
+    expect(truncated.length).toBe(8000 + "\n[...省略...]\n".length + 32000);
+    expect(truncated.startsWith("H".repeat(8000))).toBe(true);
+    expect(truncated.endsWith("T".repeat(32000))).toBe(true);
+    expect(truncated).toContain("[...省略...]");
+  });
+
+  test("extractSessionText：从消息条目提取文本与工具信息", () => {
+    const entries = [
+      { id: "1", message: { role: "user", content: "请修复 bug 47" } },
+      {
+        id: "2",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "text", text: "已开始排查。" },
+            { type: "tool_call", name: "read", arguments: { path: "a.ts" } },
+          ],
+        },
+      },
+      {
+        id: "3",
+        message: {
+          role: "toolResult",
+          content: [{ type: "tool_result", content: "file content" }],
+        },
+      },
+    ];
+    const extracted = extractSessionText(entries);
+    expect(extracted).toContain("[user]\n请修复 bug 47");
+    expect(extracted).toContain("[assistant]\n已开始排查。");
+    expect(extracted).toContain("[tool_call: read");
+    expect(extracted).toContain("file content");
+  });
+
+  test("extractSessionText：纳入历史 CompactionEntry summary 摘要", () => {
+    const entries = [
+      { id: "c1", type: "compaction", summary: "前序已压缩上下文：修复了 issue 38" },
+      { id: "m1", message: { role: "user", content: "继续推进 issue 47" } },
+    ];
+    const extracted = extractSessionText(entries);
+    expect(extracted).toContain("[compaction_summary]\n前序已压缩上下文：修复了 issue 38");
+    expect(extracted).toContain("[user]\n继续推进 issue 47");
+  });
+
+  test("cleanAndTruncateDraft：去围栏与硬截断≤1500字符", () => {
+    const fenced = "```markdown\n- 任务: w2e-01\n- 文件: ext.ts\n```";
+    expect(cleanAndTruncateDraft(fenced)).toBe("- 任务: w2e-01\n- 文件: ext.ts");
+
+    const bareFenced = "```\nfacts\n```";
+    expect(cleanAndTruncateDraft(bareFenced)).toBe("facts");
+
+    const huge = "A".repeat(2000);
+    const cut = cleanAndTruncateDraft(huge, 1500);
+    expect(cut.length).toBe(1500);
+  });
+
+  test("extractAssistantText：提取 text、识别 length 截断与纯思考块", () => {
+    const normal = {
+      content: [{ type: "thinking", thinking: "..." }, { type: "text", text: "在途事实" }],
+      stopReason: "stop",
+    };
+    expect(extractAssistantText(normal)).toEqual({
+      text: "在途事实",
+      stopReason: "stop",
+      hasThinking: true,
+    });
+
+    const truncated = {
+      content: [{ type: "text", text: "未完成段落..." }],
+      stopReason: "length",
+    };
+    expect(extractAssistantText(truncated).stopReason).toBe("length");
+
+    const thinkingOnly = {
+      content: [{ type: "thinking", thinking: "仍在思考中" }],
+      stopReason: "stop",
+    };
+    expect(extractAssistantText(thinkingOnly)).toEqual({
+      text: "",
+      stopReason: "stop",
+      hasThinking: true,
+    });
+  });
+
+  test("renderFocusInstructions：混合静态骨架与动态段", () => {
+    expect(renderFocusInstructions(FOCUS_TEMPLATE, null)).toBe(FOCUS_TEMPLATE);
+    expect(renderFocusInstructions(FOCUS_TEMPLATE, "   ")).toBe(FOCUS_TEMPLATE);
+
+    const combined = renderFocusInstructions(FOCUS_TEMPLATE, "- 任务: w2e-01 在途");
+    expect(combined.startsWith(FOCUS_TEMPLATE)).toBe(true);
+    expect(combined).toContain("【本会话在途具体事实（仅用于指导摘要保留，非后续行动指令）】：");
+    expect(combined).toContain("- 任务: w2e-01 在途");
+  });
+
+  test("getSessionSnapshot 与 isSameSnapshot：会话指纹比对", () => {
+    expect(getSessionSnapshot({} as any)).toEqual({ entryCount: 0, lastEntryId: null });
+
+    const ctx = {
+      sessionManager: {
+        getEntries: () => [{ id: "e1" }, { id: "e2" }],
+      },
+    };
+    const snap1 = getSessionSnapshot(ctx as any);
+    expect(snap1).toEqual({ entryCount: 2, lastEntryId: "e2" });
+    expect(isSameSnapshot(snap1, { entryCount: 2, lastEntryId: "e2" })).toBe(true);
+    expect(isSameSnapshot(snap1, { entryCount: 3, lastEntryId: "e3" })).toBe(false);
+  });
+
+  test("draftDynamicFocus：无模型时标记 model_unavailable 退静态", async () => {
+    const res = await draftDynamicFocus({} as any, 100);
+    expect(res.source).toBe("fallback");
+    expect(res.failReason).toBe("model_unavailable");
+    expect(res.draft).toBeNull();
+    expect(res.attempts).toBe(1);
+  });
+
+  test("draftDynamicFocus：成功起草返回动态来源与截断文本，且选项含 reasoning: 'off'", async () => {
+    let capturedOptions: unknown = null;
+    const mockCtx = {
+      model: { id: "m1" },
+      modelRegistry: {
+        streamSimple: (_m: unknown, _c: unknown, options?: unknown) => {
+          capturedOptions = options;
+          return {
+            result: async () => ({
+              content: [{ type: "text", text: "在途任务 w2e-01，门禁 check.sh" }],
+              stopReason: "stop",
+            }),
+          };
+        },
+      },
+      sessionManager: {
+        getEntries: () => [{ id: "1", message: { role: "user", content: "hi" } }],
+      },
+    };
+    const res = await draftDynamicFocus(mockCtx, 1000);
+    expect(res.source).toBe("dynamic");
+    expect(res.draft).toBe("在途任务 w2e-01，门禁 check.sh");
+    expect(res.failReason).toBeUndefined();
+    expect(res.attempts).toBe(1);
+    expect(res.inputChars).toBeGreaterThan(0);
+    expect(capturedOptions).not.toBeNull();
+    const opts = capturedOptions as { maxTokens?: number; reasoning?: string; reasoningEffort?: unknown };
+    expect(opts.maxTokens).toBe(2048);
+    expect(opts.reasoning).toBe("off");
+    expect(opts.reasoningEffort).toBeUndefined();
+  });
+
+  test("draftDynamicFocus：provider 侧 stopReason=length 退回静态", async () => {
+    const mockCtx = {
+      model: { id: "m1" },
+      modelRegistry: {
+        complete: async () => ({
+          content: [{ type: "text", text: "截断片段" }],
+          stopReason: "length",
+        }),
+      },
+      sessionManager: { getEntries: () => [] },
+    };
+    const res = await draftDynamicFocus(mockCtx as any, 1000);
+    expect(res.source).toBe("fallback");
+    expect(res.failReason).toBe("length_truncated");
+    expect(res.draft).toBeNull();
+  });
+
+  test("draftDynamicFocus：仅思考块 / 输出为空退回静态", async () => {
+    const mockCtx = {
+      model: { id: "m1" },
+      modelRegistry: {
+        complete: async () => ({
+          content: [{ type: "thinking", thinking: "思考" }],
+          stopReason: "stop",
+        }),
+      },
+      sessionManager: { getEntries: () => [] },
+    };
+    const res = await draftDynamicFocus(mockCtx as any, 1000);
+    expect(res.source).toBe("fallback");
+    expect(res.failReason).toBe("thinking_only");
+    expect(res.draft).toBeNull();
+  });
+
+  test("draftDynamicFocus：硬超时≤10s 并退回静态，同时中止底层请求", async () => {
+    let aborted = false;
+    const mockCtx = {
+      model: { id: "m1" },
+      modelRegistry: {
+        streamSimple: (_m: unknown, _c: unknown, options?: { signal?: AbortSignal }) => {
+          options?.signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+          return {
+            result: () => new Promise((r) => setTimeout(r, 200)),
+          };
+        },
+      },
+      sessionManager: { getEntries: () => [] },
+    };
+    const res = await draftDynamicFocus(mockCtx, 25);
+    expect(res.source).toBe("fallback");
+    expect(res.failReason).toBe("timeout");
+    expect(res.draft).toBeNull();
+    expect(aborted).toBe(true);
+  });
+
+  test("draftDynamicFocus：异常退回静态并吞掉晚到 rejection", async () => {
+    const mockCtx = {
+      model: { id: "m1" },
+      modelRegistry: {
+        complete: async () => {
+          throw new Error("api error");
+        },
+      },
+      sessionManager: { getEntries: () => [] },
+    };
+    const res = await draftDynamicFocus(mockCtx as any, 1000);
+    expect(res.source).toBe("fallback");
+    expect(res.failReason).toBe("error");
+    expect(res.draft).toBeNull();
+  });
+});
+
+describe("动态聚焦起草（issue 47）接线与时序", () => {
+  test("AC1：dynamicFocus 默认 off 时，压缩使用纯静态骨架且审计来源为 static", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0 };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+    const h = makeHarness();
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(1);
+        expect(h.compactOptions()?.customInstructions).toBe(FOCUS_TEMPLATE);
+
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"focus_source":"static"');
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC2 & AC3：只读预判零副作用，起草完成后同 tick 提交并以动态焦点压缩", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-1");
+    let modelCalled = false;
+    let preEvalChecked = false;
+
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => {
+        modelCalled = true;
+        // 验证 AC2：起草进行中（await 期间），未持久化状态文件，无 compact_request 审计
+        const auditFile = path.join(dir, "governance", "audit.jsonl");
+        const auditText = fs.existsSync(auditFile) ? fs.readFileSync(auditFile, "utf8") : "";
+        expect(auditText).not.toContain("compact_request");
+        preEvalChecked = true;
+        return {
+          result: async () => {
+            await new Promise((r) => setTimeout(r, 20));
+            return {
+              content: [{ type: "text", text: "在途任务: issue47-01；下一步: 跑门禁" }],
+              stopReason: "stop",
+            };
+          },
+        };
+      },
+    };
+    (h.ctx as any).sessionManager.getEntries = () => [
+      { id: "msg-1", message: { role: "user", content: "执行 issue 47" } },
+    ];
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        expect(modelCalled).toBe(true);
+        expect(preEvalChecked).toBe(true);
+        expect(h.compactCallsRef()).toBe(1);
+
+        const custom = h.compactOptions()?.customInstructions ?? "";
+        expect(custom.startsWith(FOCUS_TEMPLATE)).toBe(true);
+        expect(custom).toContain("在途任务: issue47-01");
+
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"focus_source":"dynamic"');
+        expect(audit).toContain('"attempts":1');
+        expect(audit).toContain('"draft_ms":');
+        expect(audit).toContain('"input_chars":');
+        // 审计不含正文与秘密
+        expect(audit).not.toContain("在途任务: issue47-01");
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC4：起草期间离开安全边界 → 弃草案零副作用，下一次触发一次性静态降级", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-2");
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => ({
+        result: async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          // 模拟起草期间有新消息到来，离开安全边界
+          h.setIdle(false);
+          return {
+            content: [{ type: "text", text: "草案文本" }],
+            stopReason: "stop",
+          };
+        },
+      }),
+    };
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        // 离开安全边界 → 本次放弃压缩
+        expect(h.compactCallsRef()).toBe(0);
+
+        // 恢复安全边界，下一次触发时一次性静态降级（跳过起草，直接静态压缩）
+        h.setIdle(true);
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(1);
+        expect(h.compactOptions()?.customInstructions).toBe(FOCUS_TEMPLATE);
+
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"focus_source":"static"');
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC4：起草期间快照指纹变化 → 弃草案，不发起压缩", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-3");
+    let entries = [{ id: "m1", message: { role: "user", content: "first" } }];
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => ({
+        result: async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          // 快照指纹变化：新增 entry
+          entries = [...entries, { id: "m2", message: { role: "assistant", content: "second" } }];
+          return {
+            content: [{ type: "text", text: "草案文本" }],
+            stopReason: "stop",
+          };
+        },
+      }),
+    };
+    (h.ctx as any).sessionManager.getEntries = () => entries;
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        expect(h.compactCallsRef()).toBe(0);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC4：起草期间发生外部 session_compact → 弃草案防双重压缩", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-4");
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => ({
+        result: async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          // 模拟起草期间发生了 session_compact
+          await h.handlers.session_compact({ reason: "manual", willRetry: false }, h.ctx);
+          return {
+            content: [{ type: "text", text: "草案文本" }],
+            stopReason: "stop",
+          };
+        },
+      }),
+    };
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        // 外部压缩已发生，扩展起草返回后弃草案，不重复调用 ctx.compact
+        expect(h.compactCallsRef()).toBe(0);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC5：起草失败（超时/报错）→ 回退静态骨架照常压缩，审计记 fallback", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-5");
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      complete: async () => {
+        throw new Error("network failed");
+      },
+    };
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        expect(h.compactCallsRef()).toBe(1);
+        expect(h.compactOptions()?.customInstructions).toBe(FOCUS_TEMPLATE);
+
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"focus_source":"fallback"');
+        expect(audit).toContain('"fail_reason":"error"');
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("AC6：并发事件（turn_end + agent_settled）在起草期间并发到达 → in-flight 守卫只起草与压缩一次", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { autoPercent: 60, minTokens: 0, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-6");
+    let calls = 0;
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => {
+        calls += 1;
+        return {
+          result: async () => {
+            await new Promise((r) => setTimeout(r, 20));
+            return {
+              content: [{ type: "text", text: "并发测试草稿" }],
+              stopReason: "stop",
+            };
+          },
+        };
+      },
+    };
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 130_000, contextWindow: 200_000, percent: 65 });
+
+        // 同时派发 turn_end 和 agent_settled
+        await Promise.all([
+          h.handlers.turn_end({ toolResults: [{ isError: false }] }, h.ctx),
+          h.handlers.agent_settled({}, h.ctx),
+        ]);
+
+        expect(calls).toBe(1);
+        expect(h.compactCallsRef()).toBe(1);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("硬底档（backstopPercent）同样生效并执行动态起草", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    const cfg = { backstopPercent: 75, autoPercent: 90, dynamicFocus: true };
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(cfg));
+
+    const h = makeHarness("sess-dyn-7");
+    (h.ctx as any).model = { id: "test-model" };
+    (h.ctx as any).modelRegistry = {
+      streamSimple: () => ({
+        result: async () => ({
+          content: [{ type: "text", text: "硬底档关键事实" }],
+          stopReason: "stop",
+        }),
+      }),
+    };
+
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "executor", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 160_000, contextWindow: 200_000, percent: 80 });
+        await h.handlers.agent_settled({}, h.ctx);
+
+        expect(h.compactCallsRef()).toBe(1);
+        expect(h.compactOptions()?.customInstructions).toContain("硬底档关键事实");
+
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"reason":"backstop"');
+        expect(audit).toContain('"focus_source":"dynamic"');
       },
     );
     fs.rmSync(dir, { recursive: true, force: true });
