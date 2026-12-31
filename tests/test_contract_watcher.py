@@ -129,9 +129,15 @@ class WatcherTickExceptionTest(unittest.TestCase):
 
     def test_interval_floor_default_cooldown_and_cap_defined(self):
         self.assertIn("最小间隔 **30 分钟**", self.doc)
-        self.assertIn("1 小时", self.doc)
         self.assertIn("冷却", self.doc)
         self.assertIn("≤1 条", self.doc)
+
+    def test_hour_slot_typing_defined(self):
+        # 时段分型取代旧的「默认间隔 1 小时」，断言只看短语不锁整句
+        self.assertIn("忙时", self.doc)
+        self.assertIn("闲时", self.doc)
+        self.assertIn("空档", self.doc)
+        self.assertIn("本地时区", self.doc)
 
     def test_below_floor_is_refused(self):
         self.assertIn("拒绝执行该 tick", self.doc)
