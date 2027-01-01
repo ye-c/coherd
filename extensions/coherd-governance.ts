@@ -245,7 +245,15 @@ export function appendAudit(auditPath: string, entry: Record<string, unknown>): 
 
 // ── 数值与焦点/重载文本 ──
 
-export function autoThresholdPercent(config: GovernanceConfig, contextWindow: number): number {
+/** orchestrator（含旧别名 watcher）自动档压缩阈值：角色固定，不随窗口分档。 */
+export const ORCHESTRATOR_AUTO_PERCENT = 55;
+
+export function autoThresholdPercent(
+  config: GovernanceConfig,
+  contextWindow: number,
+  role?: ContractRole | null,
+): number {
+  if (role === "orchestrator" || role === "watcher") return ORCHESTRATOR_AUTO_PERCENT;
   return contextWindow <= config.smallWindowMaxTokens ? config.autoPercentSmallWindow : config.autoPercent;
 }
 
@@ -745,6 +753,7 @@ export function onNewReading(
   state: GovState,
   config: GovernanceConfig,
   usage: ContextUsageLike,
+  role?: ContractRole | null,
 ): { state: GovState; backToBack: boolean; breakerOpened: boolean } {
   if (!state.awaitingNewReading) {
     return { state, backToBack: false, breakerOpened: false };
@@ -753,7 +762,7 @@ export function onNewReading(
   if (usage.percent == null || usage.tokens == null) {
     return { state: s, backToBack: false, breakerOpened: false };
   }
-  const autoPct = autoThresholdPercent(config, usage.contextWindow);
+  const autoPct = autoThresholdPercent(config, usage.contextWindow, role);
   if (usage.percent >= autoPct) {
     s.backToBack += 1;
     if (s.backToBack >= config.maxBackToBack && !s.breakerOpen) {
@@ -772,6 +781,7 @@ export function evaluate(
   config: GovernanceConfig,
   usage: ContextUsageLike,
   now: number,
+  role?: ContractRole | null,
 ): { state: GovState; action: GovAction } {
   if (!config.enabled) return { state, action: { kind: "none" } };
   const s: GovState = { ...state };
@@ -783,7 +793,7 @@ export function evaluate(
   const pct = usage.percent;
   if (pct == null || usage.tokens == null) return { state: s, action: { kind: "none" } };
 
-  const autoPct = autoThresholdPercent(config, usage.contextWindow);
+  const autoPct = autoThresholdPercent(config, usage.contextWindow, role);
   const rearmAt = (threshold: number) => threshold - config.hysteresisMargin;
   if (!s.softArmed && pct <= rearmAt(config.softPercent)) s.softArmed = true;
   if (!s.autoArmed && pct <= rearmAt(autoPct)) s.autoArmed = true;
@@ -958,7 +968,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     if (inFlightDraft) return;
 
     // 1. 只读预判（克隆状态，零副作用）
-    const pre = evaluate({ ...state }, config, usage, Date.now());
+    const pre = evaluate({ ...state }, config, usage, Date.now(), role);
     if (pre.action.kind !== "compact") {
       state = pre.state;
       persist();
@@ -1032,7 +1042,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
 
     // 对真 state 重跑 evaluate（最新 usage）
     const latestUsage = (ctx.getContextUsage() as ContextUsageLike | undefined) ?? usage;
-    const ev = evaluate(state, config, latestUsage, Date.now());
+    const ev = evaluate(state, config, latestUsage, Date.now(), role);
     if (ev.action.kind !== "compact") {
       audit("draft_discarded", { reason: "reeval" });
       if (config.dynamicFocus) oneShotStaticDegraded = true;
@@ -1135,7 +1145,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
     flushPendingReload(ctx); // 上一个压缩的待重读：安全点投递（恰一次）
     const usage = ctx.getContextUsage() as ContextUsageLike | undefined;
     if (usage && state.awaitingNewReading) {
-      const r = onNewReading(state, config, usage);
+      const r = onNewReading(state, config, usage, role);
       state = r.state;
       persist();
       if (r.backToBack) {
@@ -1159,7 +1169,7 @@ export default function coherdGovernance(pi: ExtensionAPI): void {
       !!usage &&
       usage.percent != null &&
       usage.tokens != null &&
-      usage.percent >= Math.min(config.backstopPercent, autoThresholdPercent(config, usage.contextWindow));
+      usage.percent >= Math.min(config.backstopPercent, autoThresholdPercent(config, usage.contextWindow, role));
     if (hadSuccess || compressInPlay) {
       const p = recordTurnProgress(state, config, hadSuccess);
       state = p.state;

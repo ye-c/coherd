@@ -317,10 +317,10 @@ class SessionDirTest(SessionsDirMixin, unittest.TestCase):
     def test_glob_latest_qualified_session(self):
         T.write_new(make_data("w37-20260828084854"))
         first = T.glob_session_dir("w37")
-        # 后续第二个启动的 session → 取最新
-        later = self.sessions / "w37-20270101000000-99999"
+        # 后续第二个启动的 session → 取最新（远未来夹具，避免撞墙钟，同 test_diff.py 约定）
+        later = self.sessions / "w37-20990101000000-99999"
         later.mkdir(parents=True)
-        (later / "w37-20270101000000.task.md").write_text(
+        (later / "w37-20990101000000.task.md").write_text(
             (first / "w37-20260828084854.task.md").read_text(), encoding="utf-8"
         )
         self.assertEqual(T.glob_session_dir("w37"), later)
@@ -342,9 +342,9 @@ class SessionDirTest(SessionsDirMixin, unittest.TestCase):
     def test_find_tracker_across_sessions(self):
         """老 session 任务在最新 session 存在时仍可达（跨 session 搜索）。"""
         p1 = T.write_new(make_data("w37-20260828084854"))
-        later = self.sessions / "w37-20270101000000-99999"
+        later = self.sessions / "w37-20990101000000-99999"
         later.mkdir(parents=True)
-        (later / "w37-20270101000000.task.md").write_text(
+        (later / "w37-20990101000000.task.md").write_text(
             (p1.parent / p1.name).read_text(), encoding="utf-8"
         )
         # 老 session 的历史任务（模拟存量）

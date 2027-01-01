@@ -25,10 +25,10 @@ class ContractClauseTest(unittest.TestCase):
     def test_governance_clause_present(self):
         self.assertIn("会话治理交接点", _read_rel("roles", "CONTRACT.md"))
 
-    def test_three_criteria_gate(self):
+    def test_l2_trigger_and_handover_ownership(self):
         doc = _read_rel("roles", "CONTRACT.md")
-        self.assertIn("同时满足", doc)
-        self.assertIn("不确定即跳过", doc)
+        self.assertIn("自动触发者 = orchestrator", doc)
+        self.assertIn("coordinator 不再承担 peer L2 治理", doc)
 
     def test_no_completion_notice_on_compaction(self):
         doc = _read_rel("roles", "CONTRACT.md")
@@ -62,6 +62,11 @@ class CoordinatorDetailTest(unittest.TestCase):
 
     def test_uses_coherd_compact(self):
         self.assertIn("coherd compact", _read_rel("roles", "coordinator.md"))
+
+    def test_peer_governance_handed_over(self):
+        doc = _read_rel("roles", "coordinator.md")
+        self.assertIn("peer 上下文治理已移交 orchestrator", doc)
+        self.assertIn("不主动调用", doc)
 
     def test_forbids_direct_herdr_prompt(self):
         doc = _read_rel("roles", "coordinator.md")

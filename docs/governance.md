@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | L0 | 输入端预防 | 路径式交审、通信精简（见 `docs/token-control.md`） | 现有契约条款 |
 | L1 | 进程内自治理（**主路径**） | coherd 角色进程在安全边界按阈值自动压缩自己 + 主动重读契约 | 扩展自身（`turn_end` / `agent_settled`） |
-| L2 | 外部兜底 | `coherd compact <peer>` 手动压缩（用户手动 / 无扩展能力的运行时 / 应急） | 用户或 coordinator |
+| L2 | 外部兜底 | `coherd compact <peer>`（用户手动 / 无扩展能力的运行时 / 应急 / orchestrator 每 tick 自动触发） | 用户或 orchestrator |
 | L3 | 熔断与审计 | 冷却、回顶熔断、每会话上限、失败记录、审计落盘 | L1 / L2 |
 
 自动压缩属**机械维护动作**：不是任务分派、不产生审查结论、不改变任务状态、不代替角色决策。
@@ -41,6 +41,8 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 | 软提示档 | `softPercent` | `40` | 占比 ≥ 该值只**记录审计**，不压缩 |
 | 自动档（大窗口） | `autoPercent` | `60` | 窗口 > `smallWindowMaxTokens` 时使用 |
 | 自动档（小窗口） | `autoPercentSmallWindow` | `55` | 窗口 ≤ `smallWindowMaxTokens` 时使用（小窗口更早） |
+| orchestrator 自动档（角色覆盖） | —（角色固定，无配置键） | `55` | 角色固定阈值，不随窗口分档；含旧别名 watcher |
+| peer 治理触发阈值 | —（角色无关，取 `autoPercent` 档（大窗口默认档）） | — | orchestrator tick 判断同 ws peer 是否需外部压缩的读数门槛；`context_pct` 为 null 跳过 |
 | 小窗口上限 | `smallWindowMaxTokens` | `128000` | 分档边界（token） |
 | 绝对下限 | `minTokens` | `35000` | **仅自动档**要求 `tokens ≥ minTokens`；硬底档不看下限 |
 | 硬底档 | `backstopPercent` | `75` | 占比 ≥ 该值 → 下一安全边界**保命压缩**（越过滞回、绝对下限与冷却） |
@@ -55,7 +57,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 **阈值判定规则（确定性）：**
 
 - 读数来自运行时上下文占用（`percent` / `tokens` / 窗口大小）；`percent` 或 `tokens` 缺失（null）→ 本轮不判。
-- 自动档阈值 = 窗口 ≤ `smallWindowMaxTokens` ? `autoPercentSmallWindow` : `autoPercent`。
+- 自动档阈值 = 角色为 orchestrator（含旧别名 watcher）时用角色固定阈值（`55`，不随窗口分档）；其他角色仍按窗口分档（窗口 ≤ `smallWindowMaxTokens` ? `autoPercentSmallWindow` : `autoPercent`）。
 - 档位优先级：`backstopPercent` 达线 → 硬底档（**越过滞回、绝对下限与冷却**，仍受熔断与每会话上限约束）；
   否则达自动档阈值且 `tokens ≥ minTokens` 且已武装 → 自动档；否则达 `softPercent` 且软档已武装 → 软提示档（只记录）。
 - **滞回**：自动档/软提示档各有一个武装位；触发即解除武装，百分比回落到 `对应阈值 − hysteresisMargin` 以下才重新武装（阈值附近不抖动）。
@@ -147,6 +149,8 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 
 命令：`coherd compact <peer> [--focus <文本>] [--settle <秒>] [--force]`。
 
+- **自动触发（orchestrator tick）**：orchestrator 每 tick 读 `coherd status` 的 `context_pct`，对**同一 workspace** 的 coherd 角色 peer（排除 orchestrator 自身）中达 **peer 治理触发阈值**（取 `autoPercent` 档（大窗口默认档），角色无关）者，每 peer 每 tick 至多一次调用 `coherd compact <peer>`；读数缺失（null）跳过；空闲判据与冷却**由命令层强制**（拒绝即跳过，不重试、不轮询等空闲、不用 `--force`、不直调 prompt）。治理触发独立于时段分型与自主运行模式口令（忙时与闲时 tick 均可）。`context_pct` 只用于观察提醒与治理触发，不得用于活性判定。
+
 - **空闲判据（写死，命令层强制）**：**对端所在 workspace（由对端名派生）最新会话目录**的任务进度列表（该会话目录的 `*.task.md`）**无 `pending` / `active`** → 允许；该目录仍有任一 `pending`/`active` → 拒绝并提示。作用域**比 `coherd task list --ws <ws>`（扫描该 ws 全部 session）更窄**：只查该 ws 最新会话目录；其他 ws 与同 ws 历史旧 session 的残留**不计**（task list 仍会显示）；无该会话目录 → 视为无在途。
 - **同 ws 单一活跃 session 目录（多线 / 全开）**：同一 ws 任一时刻至多一条活跃 session 目录（按 ws 取字典序最新者），多线与全开各线共用；历史旧目录仅作只读归档（不迁移不删除），空闲判据按**整 ws 保守**——任一在途即拒绝压缩，不因多线拆分目录而放宽。**目标 ws 派生**：从对端 agent 名 `${ws}-<role>[-<n>]` 从右定位角色词、其左侧为 ws（支持 ws 含连字符与实例序号）；对端名派生优先，仅无法派生时回退调用方显式/env ws（调用方 env ws 不得覆盖对端 ws，跨 ws 检查目标 ws）。调用方显式声明为**用户触发**（`--force`）→ 越过该检查。
 - **解析失败 fail-safe**：目标 ws 最新会话目录中任一任务记录无法解析/读取失败不得当作「无在途」放行——视为存在在途（阻断，除非用户显式 `--force`），并给出可见提示。
@@ -174,7 +178,7 @@ L1 覆盖全部 coherd 角色（含协调者自身——协调者无法对自己
 
 ## 10. 退化路径与双重重载
 
-- **非 pi / 未安装扩展 / 未激活**：不获得自动自治理，退化到 L2（用户或 coordinator 手动 `coherd compact`）+ L0。外部兜底不得用轮询探测空闲。
+- **非 pi / 未安装扩展 / 未激活**：不获得自动自治理，退化到 L2（用户或 orchestrator 自动触发 / 用户手动 `coherd compact`）+ L0。外部兜底不得用轮询探测空闲。
 - **双重重载冗余（D9）**：pi 启用扩展时，外部 `coherd compact` 会先让对端压缩，压缩完成事件触发扩展重读；随后命令的第二条兜底重载也到达 → 可能重读两次。**接受**（冗余但无害，最多多一次重读）；不做跨进程去重。
-- **orchestrator**：orchestrator 角色不执行任何治理动作；其进程若启用自动自治理扩展，属运行时机制而非 orchestrator 角色动作（见 `roles/orchestrator.md`）。监控与观察不改动作：推进消息尾部附一行上下文占用观察 + 本地记录，不执行压缩/治理动作，不用于活性判定。
+- **orchestrator**：orchestrator 是 peer L2 治理的自动触发者（每 tick 按上节「自动触发」口径调用 `coherd compact <peer>`），其自身上下文由同一进程内自动治理机制承担（不豁免，角色固定阈值见 §3）。orchestrator 缺位时 peer L2 自动治理不成立——L1 仍生效，用户可手动 `coherd compact`。监控与观察不改动作：推进消息尾部附一行上下文占用观察 + 本地记录，不用于活性判定。
 - **读数滞后**：上下文占用读数是上一次请求的用量，压缩后到下一次请求前不会更新；不得用它验证「刚压完降没降」——压缩是否成功看压缩完成事件，回顶只看压缩后新请求产生的读数。
