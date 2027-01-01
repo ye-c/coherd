@@ -66,10 +66,15 @@ class WatcherRoleBoundaryTest(unittest.TestCase):
     def test_no_verdict(self):
         self.assertIn("不出 `approve`/`revise`", _read("orchestrator.md"))
 
-    def test_no_context_governance_action(self):
+    def test_executes_peer_context_governance(self):
         doc = _read("orchestrator.md")
-        self.assertIn("不执行上下文治理", doc)
-        self.assertIn("不发起任何治理动作", doc)
+        self.assertIn("执行 peer L2 治理", doc)
+        self.assertIn("coherd compact <peer>", doc)
+        self.assertIn("禁用 `--force`", doc)
+        self.assertIn("禁止直调 `herdr agent prompt`", doc)
+        self.assertIn("治理独立于时段与自主模式", doc)
+        self.assertIn("同一 workspace", doc)
+        self.assertIn("不得用于活性判定", doc)
 
     def test_in_process_auto_governance_not_exempted(self):
         doc = _read("orchestrator.md")
@@ -144,6 +149,13 @@ class WatcherTickExceptionTest(unittest.TestCase):
 
     def test_no_new_fact_no_message(self):
         self.assertIn("无新增事实不发消息", self.doc)
+
+    def test_governance_delivery_not_counted_in_reminder_cooldown(self):
+        self.assertIn("不计入同 peer 提醒冷却", self.doc)
+        self.assertIn("每 tick 消息上限", self.doc)
+        self.assertIn("compactCooldownMinutes", self.doc)
+        self.assertIn("记录落点", self.doc)
+        self.assertIn("不写入 `actions[]`", self.doc)
 
     def test_self_timer_requires_prior_report(self):
         self.assertIn("不自建定时器", self.doc)
@@ -566,6 +578,10 @@ class OrchestratorAuthorizationTierTest(unittest.TestCase):
         self.assertIn("仅限**本仓 PR**", self.doc)
         self.assertIn("外部 fork", self.doc)
 
+    def test_governance_action_is_permitted_not_per_action_tier(self):
+        self.assertIn("许可动作", self.doc)
+        self.assertIn("不入逐次授权清单", self.doc)
+
     def test_actions_audit_not_event_log(self):
         self.assertIn("`actions[]`", self.doc)
         self.assertIn("不得只写会话事件日志或备注", self.doc)
@@ -599,12 +615,11 @@ class OrchestratorBoundaryGovernanceTest(unittest.TestCase):
             "尾部附一行上下文占用观察",
             "本地记录",
             "不得用于活性判定",
-            "不执行任何压缩 / 治理动作",
+            "执行 peer L2 治理",
         ):
             self.assertIn(anchor, self.doc)
         for anchor in (
             "尾部附一行上下文占用观察",
-            "不执行任何压缩/治理动作",
             "不得用于活性判定",
         ):
             self.assertIn(anchor, self.contract)
@@ -794,7 +809,9 @@ class OrchestratorContractFixGuardTest(unittest.TestCase):
         sec12 = _section(self.contract, "## 12. ")
         self.assertIn("orchestrator 例外", sec12)
         self.assertIn("不得本地推送", sec12)
-        self.assertIn("不执行 `coherd compact`", sec12)
+        self.assertIn("仅可按", sec12)
+        self.assertIn("coherd compact <peer>", sec12)
+        self.assertIn("禁用 `--force`", sec12)
 
     def test_missing_orchestrator_degradation_path(self):
         for name in ("CONTRACT.md", "CONTRACT-simple.md", "coordinator.md", "led.md"):
@@ -802,6 +819,11 @@ class OrchestratorContractFixGuardTest(unittest.TestCase):
             self.assertIn("降级路径", doc, name)
             self.assertIn("上报用户", doc, name)
             self.assertIn("用户直接管理队列", doc, name)
+
+    def test_missing_orchestrator_peer_l2_degrades_but_l1_still_works(self):
+        self.assertIn("peer L2 自动治理不成立", self.contract)
+        self.assertIn("L1 仍生效", self.contract)
+        self.assertIn("用户可手动 `coherd compact`", self.contract)
 
     def test_d10_queue_change_notification_row(self):
         sec7 = _section(self.contract, "## 7. ")

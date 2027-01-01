@@ -68,8 +68,10 @@ class ContractLayeringTest(unittest.TestCase):
         self.assertIn("--force", self.doc)
         self.assertIn("用户显式", self.doc)
 
-    def test_orchestrator_does_not_govern(self):
-        self.assertIn("orchestrator 不执行治理", self.doc)
+    def test_orchestrator_governs_peer_l2(self):
+        self.assertIn("自动触发者 = orchestrator", self.doc)
+        self.assertIn("coordinator 不再承担 peer L2 治理", self.doc)
+        self.assertIn("不得用于活性判定", self.doc)
 
     def test_no_hardcoded_default_thresholds_in_contract(self):
         for num in HARDCODED_NUMBERS:
@@ -81,21 +83,20 @@ class ContractLayeringTest(unittest.TestCase):
 
 
 class OrchestratorGovernanceTest(unittest.TestCase):
-    """FR9: orchestrator 不执行治理，但声明不豁免其进程内自动治理机制。"""
+    """FR1/FR2: orchestrator 执行 peer L2 治理，且不豁免其进程内自动治理机制。"""
 
-    def test_orchestrator_role_initiates_no_governance(self):
+    def test_orchestrator_role_executes_peer_governance(self):
         doc = _read(ROLES / "orchestrator.md")
-        self.assertIn("orchestrator 角色本身不发起任何治理动作", doc)
-
-    def test_orchestrator_not_exempt_from_in_process_mechanism(self):
-        self.assertIn("不豁免其进程内自动治理机制", _read(ROLES / "orchestrator.md"))
+        self.assertIn("执行 peer L2 治理", doc)
+        self.assertIn("coherd compact <peer>", doc)
+        self.assertIn("不豁免其进程内自动治理机制", doc)
 
     def test_orchestrator_points_to_governance_doc(self):
         self.assertIn("docs/governance.md", _read(ROLES / "orchestrator.md"))
 
 
 class CoordinatorFallbackTest(unittest.TestCase):
-    """FR9 / AC9: coordinator 对 peer 的外部压缩降为兜底，--force 仅用户显式触发。"""
+    """FR1: coordinator 仅保留自身 L1；peer L2 已移交 orchestrator；--force 仅用户显式触发。"""
 
     def setUp(self):
         self.doc = _read(ROLES / "coordinator.md")
@@ -105,6 +106,10 @@ class CoordinatorFallbackTest(unittest.TestCase):
 
     def test_self_governance_covers_coordinator(self):
         self.assertIn("覆盖协调者自身", self.doc)
+
+    def test_peer_l2_handed_over_to_orchestrator(self):
+        self.assertIn("peer 上下文治理已移交 orchestrator", self.doc)
+        self.assertIn("不主动调用", self.doc)
 
     def test_force_only_user_explicit(self):
         self.assertIn("`--force` 仅用户显式触发", self.doc)
@@ -187,6 +192,27 @@ class GovernanceDocAuthorityTest(unittest.TestCase):
     def test_tracker_done_coupling_note(self):
         self.assertIn("--set done", self.doc)
 
+    def test_l2_trigger_is_user_or_orchestrator(self):
+        self.assertIn("用户或 orchestrator", self.doc)
+
+    def test_orchestrator_role_override_threshold_entry(self):
+        self.assertIn("orchestrator 自动档（角色覆盖）", self.doc)
+        self.assertIn("角色固定", self.doc)
+        self.assertIn("含旧别名 watcher", self.doc)
+
+    def test_orchestrator_auto_trigger_section(self):
+        self.assertIn("orchestrator 自动触发", self.doc)
+
+    def test_peer_governance_trigger_threshold_entry(self):
+        self.assertIn("peer 治理触发阈值", self.doc)
+
+    def test_peer_threshold_takes_auto_percent_large_window(self):
+        self.assertIn("autoPercent` 档（大窗口默认档）", self.doc)
+
+    def test_governance_doc_no_old_orchestrator_ban(self):
+        self.assertNotIn("不执行任何治理动作", self.doc)
+        self.assertNotIn("不执行任何压缩", self.doc)
+
 
 class CompactReloadTest(unittest.TestCase):
     """AC7/AC9: RELOAD_MSG 不再要求 standby。"""
@@ -246,6 +272,15 @@ class ExtensionWiringGuardTest(unittest.TestCase):
     def test_failed_event_recorded_and_notified(self):
         self.assertIn("session_compact_failed", self.doc)
         self.assertIn("notifyUser", self.doc)
+
+    def test_orchestrator_role_threshold_branch_in_extension(self):
+        doc = self.doc
+        self.assertIn("ORCHESTRATOR_AUTO_PERCENT", doc)
+        self.assertIn('role === "orchestrator"', doc)
+        self.assertIn('role === "watcher"', doc)
+        self.assertIn("autoThresholdPercent(config, usage.contextWindow, role)", doc)
+        self.assertIn("onNewReading(state, config, usage, role)", doc)
+        self.assertIn("evaluate({ ...state }, config, usage, Date.now(), role)", doc)
 
     def test_no_runtime_third_party_import(self):
         lines = [ln for ln in self.doc.splitlines() if ln.startswith("import ")]

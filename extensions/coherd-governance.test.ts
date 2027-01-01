@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_CONFIG,
   FOCUS_TEMPLATE,
+  ORCHESTRATOR_AUTO_PERCENT,
   RELOAD_TEXT,
   appendAudit,
   atomicWriteFile,
@@ -79,6 +80,31 @@ describe("阈值分档与下限", () => {
   test("小窗口更早（≤128k 用 55%）", () => {
     expect(autoThresholdPercent(CFG, 128_000)).toBe(55);
     expect(autoThresholdPercent(CFG, 200_000)).toBe(60);
+  });
+
+  test("orchestrator 角色阈值固定 55（含 watcher 别名，不随窗口分档）", () => {
+    expect(autoThresholdPercent(CFG, 200_000, "orchestrator")).toBe(55);
+    expect(autoThresholdPercent(CFG, 128_000, "orchestrator")).toBe(55);
+    expect(autoThresholdPercent(CFG, 200_000, "watcher")).toBe(55);
+    expect(ORCHESTRATOR_AUTO_PERCENT).toBe(55);
+  });
+
+  test("其他角色阈值不变（大窗口仍 60）", () => {
+    expect(autoThresholdPercent(CFG, 200_000, "coordinator")).toBe(60);
+    expect(autoThresholdPercent(CFG, 200_000, "executor")).toBe(60);
+    expect(autoThresholdPercent(CFG, 200_000, null)).toBe(60);
+  });
+
+  test("orchestrator 55% 触发自动档、54% 不触发", () => {
+    const at55 = evaluate(newGovState("s"), CFG, usage(55, 110_000), NOW, "orchestrator");
+    expect(at55.action).toEqual({ kind: "compact", reason: "auto" });
+    const at54 = evaluate(newGovState("s"), CFG, usage(54, 108_000), NOW, "orchestrator");
+    expect(at54.action.kind).not.toBe("compact");
+  });
+
+  test("同读数其他角色 55% 不触发自动档", () => {
+    const c = evaluate(newGovState("s"), CFG, usage(55, 110_000), NOW, "coordinator");
+    expect(c.action.kind).not.toBe("compact");
   });
 
   test("绝对下限不满足不压（自动档）", () => {
@@ -191,6 +217,14 @@ describe("回顶判据只用新读数与熔断", () => {
     const s = onCompactComplete(newGovState("s"), CFG, NOW, { auto: true });
     // 只调 completion 不减/不增回顶；旧读数未被喂给 onNewReading
     expect(s.backToBack).toBe(0);
+  });
+
+  test("orchestrator 的 55% 新读数计回顶、同读数 coordinator 不计", () => {
+    const s = onCompactComplete(newGovState("s"), CFG, NOW, { auto: true });
+    const o = onNewReading(s, CFG, usage(55, 110_000), "orchestrator");
+    expect(o.backToBack).toBe(true);
+    const c = onNewReading(s, CFG, usage(55, 110_000), "coordinator");
+    expect(c.backToBack).toBe(false);
   });
 
   test("压缩后新读数仍 ≥ 自动阈值 → 记一次回顶", () => {
@@ -450,6 +484,52 @@ function withEnv(env: Record<string, string | undefined>, fn: () => Promise<void
     throw e;
   }
 }
+
+describe("接线：orchestrator 角色阈值 55（autoPercent=99 下仍 55% 自动压缩）", () => {
+  const ROLE_CFG = {
+    autoPercent: 99,
+    autoPercentSmallWindow: 99,
+    minTokens: 0,
+    backstopPercent: 99,
+  };
+
+  test("COHERD_ROLE=orchestrator 安全边界 55% 调 ctx.compact 且审计 compact_request reason=auto", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(ROLE_CFG));
+    const h = makeHarness("sess-orch-55");
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "orchestrator", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 110_000, contextWindow: 200_000, percent: 55 });
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(1);
+        const audit = fs.readFileSync(path.join(dir, "governance", "audit.jsonl"), "utf8");
+        expect(audit).toContain('"event":"compact_request"');
+        expect(audit).toContain('"reason":"auto"');
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("同配置下 coordinator 55% 不调用 ctx.compact", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coherd-gov-"));
+    fs.writeFileSync(path.join(dir, "governance.json"), JSON.stringify(ROLE_CFG));
+    const h = makeHarness("sess-coord-55");
+    coherdGovernance(h.pi as any);
+    await withEnv(
+      { COHERD_CONFIG_HOME: dir, COHERD_ROLE: "coordinator", HERDR_AGENT_NAME: undefined },
+      async () => {
+        await h.handlers.session_start({}, h.ctx);
+        h.setUsage({ tokens: 110_000, contextWindow: 200_000, percent: 55 });
+        await h.handlers.agent_settled({}, h.ctx);
+        expect(h.compactCallsRef()).toBe(0);
+      },
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
 
 describe("接线（伪 pi/ctx）", () => {
   test("非 coherd 会话不激活：session_compact 不注入重读消息", async () => {
