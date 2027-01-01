@@ -147,7 +147,7 @@ reviewer `approve` 后 coordinator 的收尾动作（不代审不代改）：
 
 **L1 进程内自治理为主**：你自己的上下文由进程内自动治理扩展在安全边界按阈值自动压缩并主动重读契约（覆盖协调者自身，无需其他角色代劳）；对 peer 也不需逐个提醒。**L1 边界门只含进程自身安全边界**（回合最终空闲 + 无排队续跑），**不读全局任务记录**——你等待长任务期间仍会按阈值自压；对端所在 workspace（由对端名派生）最新会话目录任务进度无 `pending`/`active` 只是 L2 外兜底的命令层判据，不阻断 L1。分层、数值、卡住判据、启停/退化与双重重载说明见 `docs/governance.md`（定义处）。
 
-**peer 上下文治理已移交 orchestrator**：你不再**承担 peer L2 治理、不再在交付边界主动评估或发起 peer 压缩（**不主动调用 coherd compact**）；L2 外兜底（`coherd compact <peer>`）的自动触发归 orchestrator 每 tick 按治理口径执行，分工与边界见 `roles/orchestrator.md` 与 `docs/governance.md`。用户手动外部压缩入口保留（仅由用户显式发起）。
+**peer 上下文治理已移交 orchestrator**：你不再承担 peer L2 治理、不再在交付边界主动评估或发起 peer 压缩（**不主动调用 coherd compact**）；L2 外兜底（`coherd compact <peer>`）的自动触发归 orchestrator 每 tick 按治理口径执行，分工与边界见 `roles/orchestrator.md` 与 `docs/governance.md`。用户手动外部压缩入口保留（仅由用户显式发起）。
 
 - **通道唯一**：不得自己拼 `herdr agent prompt` 直打 peer（同「严禁催促握手」要求）。本命令内部已拆为 `/compact` + 契约重载两条独立消息：单发 `/compact <文本>` 时文本仅是摘要聚焦提示，不会让对端去读契约。
 - **命令层强制检查**（用户手动路径）：默认查对端所在 workspace（由对端名派生）最新会话目录的任务进度是否无 `pending`/`active`（空闲判据；其他 ws 与同 ws 旧 session 残留不计）及同 peer 冷却记录；不满足会拒绝并提示。**`--force` 仅用户显式触发**，agent 不得代为添加；拒绝后不得用状态读数轮询等空闲。
